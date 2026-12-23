@@ -1,0 +1,29 @@
+{
+  "name": "linkwatt",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hostable Linky electricity dashboard on Cloudflare Workers and D1",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run db:migrate:local && wrangler dev",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "deploy": "npm run db:migrate:remote && wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "cf-typegen": "wrangler types"
+  },
+  "cloudflare": {
+    "bindings": {
+      "ACCESS_PASSWORD": {
+        "description": "Password for the private dashboard and JSON API. Generate one with `openssl rand -hex 16`. The Conso API token and PRM are entered later in the setup screen."
+      }
+    }
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.54.0"
+  }
+}
