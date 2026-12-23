@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Linkwatt — tableau de bord Linky</title>
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="/"><img src="/favicon.svg" alt="" /> Linkwatt</a>
+      <nav class="nav">
+        <button class="chip" id="lang" type="button">EN</button>
+        <a class="btn" href="/demo">Démo</a>
+        <a class="btn" href="/login">Connexion</a>
+        <a class="btn primary" href="https://deploy.workers.cloudflare.com/?url=https://github.com/LeducIT/linkwatt">Deploy to Cloudflare</a>
+      </nav>
+    </header>
+
+    <section class="hero">
+      <div>
+        <div class="kicker" data-i18n="kicker">Open source · Cloudflare Workers + D1</div>
+        <h1 data-i18n="title">Votre Linky, lisible au quotidien.</h1>
+        <p class="lede" data-i18n="lede">Linkwatt récupère la consommation de votre compteur Linky via Conso API, la conserve dans votre propre base D1, et l’affiche en jour, semaine, mois et année. Le site public reste une démo fictive. Vos données restent sur votre instance.</p>
+        <p>
+          <a class="btn primary" href="/demo" data-i18n="ctaDemo">Voir la démo</a>
+          <a class="btn" href="/setup" data-i18n="ctaSetup">Configurer</a>
+        </p>
+      </div>
+      <aside class="hero-card">
+        <div class="kicker">Conso API · Mesure synchrone v2</div>
+        <p class="muted" data-i18n="heroCard">Courbe de charge horaire ou au pas de 30 minutes, puissance maximale, historique au-delà de la rétention Enedis, coût estimé HP/HC ou Tempo, et corrélation météo.</p>
+      </aside>
+    </section>
+
+    <section class="grid features">
+      <article class="card"><h3 data-i18n="f1t">Courbe et heatmap</h3><p data-i18n="f1d">Vues jour, semaine, mois, année, avec une heatmap heure par jour.</p></article>
+      <article class="card"><h3 data-i18n="f2t">HP/HC et Tempo</h3><p data-i18n="f2d">Plages creuses configurables, estimation de facture et projection de fin de mois.</p></article>
+      <article class="card"><h3 data-i18n="f3t">Veille et puissance</h3><p data-i18n="f3d">Talon nocturne, pic quotidien face à la puissance souscrite, jours anormaux.</p></article>
+      <article class="card"><h3 data-i18n="f4t">Météo</h3><p data-i18n="f4d">Open-Meteo, localisation choisie dans les réglages, estimation de la part chauffage.</p></article>
+      <article class="card"><h3 data-i18n="f5t">API lecture seule</h3><p data-i18n="f5d">JSON protégé et petit endpoint MCP pour interroger l’historique stocké.</p></article>
+      <article class="card"><h3 data-i18n="f6t">Auto-hébergé</h3><p data-i18n="f6d">Un Worker, une base D1, un cron quotidien. Aucune donnée personnelle dans le dépôt.</p></article>
+    </section>
+
+    <footer class="footer">
+      <p data-i18n="footer">MIT · Données Linky via Conso API (conso.boris.sh) · Démo entièrement fictive.</p>
+    </footer>
+  </div>
+  <script>
+    const dict = {
+      en: {
+        kicker: "Open source · Cloudflare Workers + D1",
+        title: "Your Linky meter, readable every day.",
+        lede: "Linkwatt pulls your Linky consumption through Conso API, keeps it in your own D1 database, and shows day, week, month and year views. The public site stays a fake demo. Your data stays on your instance.",
+        ctaDemo: "Open the demo",
+        ctaSetup: "Set up",
+        heroCard: "Hourly or 30-minute load curve, daily max power, history beyond Enedis retention, HP/HC or Tempo cost, and weather correlation.",
+        f1t: "Curve and heatmap",
+        f1d: "Day, week, month and year views, plus an hour-by-day heatmap.",
+        f2t: "Peak / off-peak and Tempo",
+        f2d: "Configurable off-peak hours, bill estimate and end-of-month projection.",
+        f3t: "Standby and power",
+        f3d: "Night baseload, daily peak versus subscribed power, unusual days.",
+        f4t: "Weather",
+        f4d: "Open-Meteo, a location chosen in settings, estimated heating share.",
+        f5t: "Read-only API",
+        f5d: "Protected JSON and a small MCP endpoint for the stored history.",
+        f6t: "Self-hosted",
+        f6d: "One Worker, one D1 database, a daily cron. No personal data in the repository.",
+        footer: "MIT · Linky data via Conso API (conso.boris.sh) · Demo data is entirely fictional."
+      }
+    };
+    const btn = document.getElementById("lang");
+    btn.addEventListener("click", () => {
+      const next = document.documentElement.lang === "fr" ? "en" : "fr";
+      document.documentElement.lang = next;
+      btn.textContent = next === "fr" ? "EN" : "FR";
+      if (next === "en") {
+        for (const el of document.querySelectorAll("[data-i18n]")) {
+          el.dataset.fr = el.dataset.fr || el.textContent;
+          el.textContent = dict.en[el.dataset.i18n] || el.textContent;
+        }
+      } else {
+        for (const el of document.querySelectorAll("[data-i18n]")) {
+          if (el.dataset.fr) el.textContent = el.dataset.fr;
+        }
+      }
+    });
+  </script>
+</body>
+</html>

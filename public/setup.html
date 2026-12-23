@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Linkwatt — configuration</title>
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main class="wrap" style="padding: 24px 0 48px">
+    <a class="brand" href="/"><img src="/favicon.svg" alt="" /> Linkwatt</a>
+    <h1>Configuration</h1>
+    <p class="muted">Le token Conso API, le PRM, le tarif et les prix restent dans votre instance. Rien de tout cela n’appartient au dépôt.</p>
+    <form class="card stack" id="setup">
+      <label>Mot de passe d’accès (si aucun secret ACCESS_PASSWORD n’est défini)
+        <input name="password" type="password" minlength="8" autocomplete="new-password" />
+      </label>
+      <label>Token Conso API
+        <input name="token" type="password" autocomplete="off" />
+      </label>
+      <label>PRM / PDL (14 chiffres)
+        <input name="prm" inputmode="numeric" maxlength="14" />
+      </label>
+      <div class="two">
+        <label>Tarif
+          <select name="tariff">
+            <option value="base">Base</option>
+            <option value="hphc" selected>Heures pleines / creuses</option>
+            <option value="tempo">Tempo</option>
+          </select>
+        </label>
+        <label>Abonnement € / mois
+          <input name="subscriptionEurMonth" type="number" step="0.01" value="0" />
+        </label>
+      </div>
+      <div class="two">
+        <label>Prix base €/kWh <input name="priceBase" type="number" step="0.0001" value="0" /></label>
+        <label>Puissance souscrite kVA <input name="subscribedKva" type="number" step="1" value="15" /></label>
+      </div>
+      <div class="two">
+        <label>Prix HP €/kWh <input name="priceHp" type="number" step="0.0001" value="0" /></label>
+        <label>Prix HC €/kWh <input name="priceHc" type="number" step="0.0001" value="0" /></label>
+      </div>
+      <div class="two">
+        <label>Début heures creuses <input name="offPeakStart" type="number" min="0" max="23" value="0" /></label>
+        <label>Fin heures creuses <input name="offPeakEnd" type="number" min="0" max="23" value="8" /></label>
+      </div>
+      <div class="two">
+        <label>Tempo bleu HP <input name="tempoBlueHp" type="number" step="0.0001" value="0" /></label>
+        <label>Tempo bleu HC <input name="tempoBlueHc" type="number" step="0.0001" value="0" /></label>
+      </div>
+      <div class="two">
+        <label>Tempo blanc HP <input name="tempoWhiteHp" type="number" step="0.0001" value="0" /></label>
+        <label>Tempo blanc HC <input name="tempoWhiteHc" type="number" step="0.0001" value="0" /></label>
+      </div>
+      <div class="two">
+        <label>Tempo rouge HP <input name="tempoRedHp" type="number" step="0.0001" value="0" /></label>
+        <label>Tempo rouge HC <input name="tempoRedHc" type="number" step="0.0001" value="0" /></label>
+      </div>
+      <div class="two">
+        <label>Latitude météo <input name="latitude" type="number" step="0.0001" placeholder="48.85" /></label>
+        <label>Longitude météo <input name="longitude" type="number" step="0.0001" placeholder="2.35" /></label>
+      </div>
+      <label>Libellé de lieu (facultatif, pas une adresse postale)
+        <input name="locationLabel" placeholder="Ville ou zone" />
+      </label>
+      <button class="primary" type="submit">Enregistrer</button>
+      <p class="notice" id="notice"></p>
+    </form>
+  </main>
+  <script>
+    const form = document.getElementById("setup");
+    const notice = document.getElementById("notice");
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = Object.fromEntries(new FormData(form).entries());
+      const res = await fetch("/api/setup", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notice.textContent = body.error || "Enregistrement impossible.";
+        return;
+      }
+      location.href = "/app";
+    });
+  </script>
+</body>
+</html>
