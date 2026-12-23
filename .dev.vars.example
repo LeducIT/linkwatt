@@ -1,7 +1,4 @@
-# Password that unlocks the private dashboard and the read-only JSON API.
-# Generate one with: openssl rand -hex 16
-ACCESS_PASSWORD=change-me
-
-# Optional. You can also enter these later in the setup screen.
-# CONSO_TOKEN=
-# PRM=
+# The Deploy to Cloudflare button asks for every variable listed here.
+# Not used during the rewrite: the app serves no private data yet.
+# Cloudflare Access will replace it.
+ACCESS_PASSWORD=

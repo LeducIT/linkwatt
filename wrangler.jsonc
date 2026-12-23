@@ -1,8 +1,8 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "linkwatt",
-  "main": "src/index.ts",
-  "compatibility_date": "2026-12-23",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-16",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": true,
@@ -10,28 +10,28 @@
   "observability": {
     "enabled": true,
     "traces": {
-      "enabled": true
-    }
+      "enabled": true,
+    },
   },
   "assets": {
-    "directory": "./public",
-    "binding": "ASSETS",
+    "directory": "./dist/client",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/mcp", "/mcp/*", "/app", "/demo", "/settings"]
+    "run_worker_first": ["/api/*", "/mcp"],
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "linkwatt",
+      // Placeholder. The Deploy to Cloudflare button creates a database and fills this in.
       "database_id": "00000000-0000-0000-0000-000000000001",
-      "migrations_dir": "migrations"
-    }
+      "migrations_dir": "migrations",
+    },
   ],
   "triggers": {
-    // Cron is UTC. The Worker keeps only the tick that lands in the 09:00 hour in Europe/Paris.
-    "crons": ["17 * * * *"]
+    // Empty, not missing: this removes the v1 cron, which exceeded the Conso API call limit.
+    "crons": [],
   },
   "vars": {
-    "CONSO_API_BASE": "https://conso.boris.sh"
-  }
+    "CONSO_API_BASE": "https://conso.boris.sh",
+  },
 }

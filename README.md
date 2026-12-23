@@ -1,134 +1,99 @@
 # Linkwatt
 
-Self-hostable dashboard for French Linky smart-meter electricity consumption. One Cloudflare Worker, one D1 database, and a daily sync. Free-tier friendly.
+Self-hostable dashboard for French Linky smart-meter electricity consumption. One Cloudflare Worker and one D1 database, designed for the free tier.
 
-Linkwatt reads consumption through the free open-source [Conso API](https://conso.boris.sh/) gateway (Enedis Token V3 + Mesure synchrone v2). The public site can run in demo mode with generated data. A private instance stores the meter history in D1, including days that later fall outside Enedis retention.
+> **Rewrite in progress.** This branch holds the foundation of version 2: toolchain, database schema, ingest layer and tests. The app shows a placeholder page, serves no personal data and calls no external service. The dashboard, sign-in, sync and demo come back in the next pull requests.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/LeducIT/linkwatt)
 
-## Features
+## Local development
 
-- Day, week, month and year views with the load curve
-- Hour-by-day heatmap
-- Hourly and 30-minute steps, detected from the meter payload
-- Peak / off-peak split, with configurable off-peak hours
-- Tempo prices and day colours
-- Estimated cost, including subscription, and end-of-month projection
-- Night baseload, daily max power versus subscribed power
-- Outside-temperature correlation via Open-Meteo
-- Previous-period comparison, unusual days, simple recommendations
-- CSV export
-- Read-only JSON API and a small MCP endpoint
-- Public landing page and fake demo; password-protected personal dashboard
+Use Node.js 24 and npm. Wrangler is installed by the project, and no Cloudflare account is needed.
+
+```sh
+npm ci
+npm run dev
+```
+
+`npm run dev` builds the app, applies the migrations to a local D1 and prints a loopback URL. Run `npx vite build --watch` in another terminal while changing the UI.
+
+```sh
+npm run format:check
+npm run typecheck
+npm test
+npm run build
+```
+
+GitHub Actions runs these four commands on every pull request. The tests run the Worker on workerd with a real local D1, through Miniflare. They never reach the network.
+
+| Path                 | Content                                                                     |
+| -------------------- | --------------------------------------------------------------------------- |
+| `src/domain/`        | Pure code: Enedis parsing, Paris time, intervals, tariff helpers, demo data |
+| `src/worker/`        | Hono app                                                                    |
+| `src/worker/ingest/` | Data sources and storage                                                    |
+| `src/ui/`            | React app, built by Vite into `dist/client`                                 |
+| `migrations/`        | D1 schema                                                                   |
 
 ## Data source
 
-Conso API migrated in 2026. Linkwatt calls the current endpoints:
+Linkwatt is built on [Conso API](https://conso.boris.sh/), a free open-source gateway to the Enedis "Mesure synchrone v2" service.
 
 ```http
 GET https://conso.boris.sh/api/consommation_quotidienne?pointId=PRM&dateDebut=YYYY-MM-DD&dateFin=YYYY-MM-DD
 Authorization: Bearer TOKEN
 ```
 
-| Data | Type | Notes |
-| --- | --- | --- |
-| Daily consumption | `consommation_quotidienne` | Wh, history about 36 months |
-| Load curve | `courbe_de_charge_consommation` | Average power in W, max 7 days per call, history about 24 months |
-| Daily max power | `puissance_conso_max_quotidienne` | VA, with the timestamp of the peak |
+| Dataset      | Endpoint                          | Notes                                                            |
+| ------------ | --------------------------------- | ---------------------------------------------------------------- |
+| `daily`      | `consommation_quotidienne`        | Wh, history about 36 months                                      |
+| `load_curve` | `courbe_de_charge_consommation`   | Average power in W, max 7 days per call, history about 24 months |
+| `max_power`  | `puissance_conso_max_quotidienne` | VA, with the time of the peak                                    |
 
-`dateDebut` is inclusive and `dateFin` is exclusive. The PRM is 14 digits. Data for a day usually arrives the next morning, often around 08:00 Europe/Paris, sometimes a day later. Linkwatt re-fetches the last 8 days on each sync so late publications and corrections are stored.
+`dateDebut` is inclusive and `dateFin` is exclusive. The PRM is 14 digits. A day is usually published the next morning, sometimes a day later. Load-curve points are stamped in Paris time at the end of their interval, every 60 or 30 minutes depending on the meter. Hourly collection must be enabled in the Enedis customer space, otherwise the load curve is empty.
 
-The load curve step depends on the meter and the Enedis collection setting. Some meters publish hourly points (`PT60M`), others 30-minute points (`PT30M`). Linkwatt reads the step from each point and falls back to the spacing between timestamps.
+Conso API asks for at most 2 to 3 calls per day and [blocks IP addresses](https://conso.boris.sh/blocage-ip) that call too often. Workers share their outgoing IP addresses, so a Worker may be blocked because of other people's traffic. This is why sources are interchangeable.
 
-Conso API does not currently expose contract information. Subscribed power, tariff and prices are entered in the setup screen.
+## Ingest sources
 
-Hourly or half-hourly collection must be enabled in the Enedis customer space, otherwise the load curve is empty. Daily totals can still be stored.
+`ingest(db, source)` in `src/worker/ingest/` reads one source, stores the result and records the outcome in `sync_job`, in a single transaction. Reading the same data twice changes nothing.
 
-## Deploy
+| Source                       | Reads                                      |
+| ---------------------------- | ------------------------------------------ |
+| `consoSource(request)`       | One call from the Worker to Conso API      |
+| `bundleSource('file', body)` | A file provided by the user                |
+| `bundleSource('push', body)` | A request from a collector running at home |
 
-The Deploy to Cloudflare button clones this repository, provisions the D1 database declared in `wrangler.jsonc`, and asks for the secrets listed in `.dev.vars.example`.
+A bundle holds raw Conso API responses keyed by dataset. A collector can forward them without parsing anything:
 
-1. Click the button and sign in to Cloudflare.
-2. Set `ACCESS_PASSWORD`. This unlocks the private dashboard and the JSON API.
-3. After the first deploy, open `/setup` and enter the Conso API token, the PRM, the tariff, prices, subscribed power, off-peak hours, and an optional weather location (latitude / longitude).
-4. Use **Synchroniser** once to import recent days. The daily cron then keeps history up to date and backfills older windows.
-
-The button can create D1 and collect `ACCESS_PASSWORD`. The Conso token and PRM are intentionally entered in the app, not committed and not required at deploy time.
-
-If the button cannot set a secret, add it afterwards:
-
-```bash
-npx wrangler secret put ACCESS_PASSWORD
+```json
+{ "daily": { "grandeur": [] }, "load_curve": { "grandeur": [] }, "max_power": { "grandeur": [] } }
 ```
 
-Optional secrets, if you prefer not to store them in D1:
+No route calls `ingest` yet, because sign-in does not exist yet.
 
-```bash
-npx wrangler secret put CONSO_TOKEN
-npx wrangler secret put PRM
-```
+## Database
 
-D1 migrations run from the `deploy` script:
+| Table                                       | Content                                                                     |
+| ------------------------------------------- | --------------------------------------------------------------------------- |
+| `interval`                                  | Load curve in Wh, keyed on the UTC start of each interval                   |
+| `day`                                       | One row per Paris day: totals, peak and off-peak, cost, base load, coverage |
+| `max_power`, `tempo`, `weather`             | One row per day                                                             |
+| `tariff`, `tariff_price`, `tariff_off_peak` | Dated tariff versions, with any number of off-peak ranges to the minute     |
+| `sync_job`                                  | One row per dataset: status, last success, last error, backfill position    |
+| `settings`                                  | Key and value pairs                                                         |
 
-```bash
-npm run db:migrate:remote
-npx wrangler deploy
-```
+Migration `0002` only adds tables. An instance that ran version 1 keeps all its rows, and the version 1 Worker still runs on the new schema. The version 1 tables `daily`, `load_point` and `sync_state` are no longer used and will be dropped later. Their rows are not converted.
 
-### Cron
+## Deployment
 
-Cloudflare cron triggers are UTC. Linkwatt schedules `17 * * * *` and runs the sync only when that tick falls in the 09:00 hour in Europe/Paris. The job re-fetches recent days, then pulls one older window so the local history grows past Enedis retention.
+`npm run deploy` builds the app, applies pending D1 migrations and deploys the Worker. The Deploy to Cloudflare button runs the same script after creating the D1 database declared in `wrangler.jsonc`. The database id in that file is a placeholder.
 
-## Local development
-
-```bash
-npm install
-cp .dev.vars.example .dev.vars
-# edit ACCESS_PASSWORD in .dev.vars
-npm run db:migrate:local
-npm run dev
-```
-
-- `/` landing page
-- `/demo` public demo with generated data
-- `/login` then `/app` private dashboard
-- `/setup` first-run configuration
-
-```bash
-npm test
-npm run typecheck
-```
-
-## API
-
-All personal routes require the session cookie or `Authorization: Bearer <ACCESS_PASSWORD>`.
-
-| Route | Purpose |
-| --- | --- |
-| `GET /api/demo/dashboard` | Fake demo payload |
-| `GET /api/dashboard?view=day\|week\|month\|year&date=YYYY-MM-DD` | Aggregated dashboard |
-| `GET /api/daily?from=&to=` | Stored daily Wh |
-| `GET /api/load-curve?from=&to=` | Stored load curve |
-| `GET /api/export.csv?from=&to=` | CSV export |
-| `POST /api/sync` | Fetch recent days |
-| `POST /api/sync?mode=backfill` | Fetch one older window |
-| `POST /mcp` | JSON-RPC tools `linkwatt_daily`, `linkwatt_load_curve`, `linkwatt_status` |
+The button still asks for `ACCESS_PASSWORD`, which this version does not use. Deploying this version also removes the version 1 cron trigger.
 
 ## Privacy
 
-The repository contains no PRM, token, address, tariff, or real consumption sample. Demo figures are generated. Weather uses coordinates entered by the operator.
-
-## Limits
-
-- Workers Free allows about 10 ms CPU per request. A large first paint of a year view can be tight; the daily sync stays within a small number of Conso API calls.
-- Load-curve history from Enedis is shorter than daily history, and each call covers at most 7 days.
-- Contract data is not available from Conso API after the 2026 migration.
-- Tempo colours come from the public api-couleur-tempo.fr service.
-
-## Français
-
-Linkwatt est un tableau de bord Linky auto-hébergé. La page d’accueil et `/demo` sont publiques. Le tableau réel est protégé par mot de passe. Le jeton Conso API, le PRM, le tarif et les prix se saisissent dans `/setup` ou en secrets Cloudflare. Le bouton Deploy to Cloudflare provisionne le Worker et la base D1.
+The repository contains no PRM, token, address, tariff price or real consumption. Demo data and test data are invented.
 
 ## License
 
-MIT
+[MIT](LICENSE)
