@@ -1,4 +1,4 @@
-import { parseEnedisStamp, stepMinutes } from './dates'
+import { compareDates, parseEnedisStamp, stepMinutes } from './dates'
 
 export type DailyPoint = { date: string; wh: number }
 export type LoadPoint = {
@@ -30,6 +30,12 @@ type RawPayload = {
   message?: string
 }
 
+export const datasetGrandeurSpecs = {
+  daily: { physical: ['EA', 'CONS'], units: ['wh', 'kwh', 'mwh'] },
+  load_curve: { physical: ['PA'], units: ['w', 'kw'] },
+  max_power: { physical: ['PMA'], units: ['va', 'kva'] },
+} as const
+
 function asPayload(input: unknown): RawPayload {
   if (!input || typeof input !== 'object') {
     throw new Error('Réponse Conso API illisible')
@@ -43,13 +49,41 @@ function numeric(value: string | number | null | undefined): number | null {
   return Number.isFinite(n) ? n : null
 }
 
-function pickGrandeur(payload: RawPayload, physical: string[]): RawGrandeur | null {
+export function pickGrandeur(
+  payload: RawPayload,
+  dataset: keyof typeof datasetGrandeurSpecs,
+): RawGrandeur | null {
   const list = payload.grandeur ?? []
-  for (const code of physical) {
-    const found = list.find((g) => g.grandeurPhysique === code)
-    if (found) return found
+  if (list.length === 0) return null
+
+  const spec = datasetGrandeurSpecs[dataset]
+  const consumption = list.filter((g) => g.grandeurMetier !== 'PROD')
+  if (consumption.length === 0) {
+    throw new Error(`Grandeur de production refusée pour ${dataset}`)
   }
-  return list[0] ?? null
+
+  let found: RawGrandeur | undefined
+  for (const code of spec.physical) {
+    found = consumption.find((g) => g.grandeurPhysique === code)
+    if (found) break
+  }
+  if (!found) {
+    const seen = consumption.map((g) => g.grandeurPhysique ?? '(absente)').join(', ')
+    throw new Error(
+      `Jeu de données incompatible pour ${dataset} : grandeur physique attendue ${spec.physical.join('/')} (reçu : ${seen})`,
+    )
+  }
+
+  if (found.unite !== undefined) {
+    const unit = found.unite.toLowerCase()
+    if (!(spec.units as readonly string[]).includes(unit)) {
+      throw new Error(
+        `Unité incompatible pour ${dataset} : attendu ${spec.units.join('/')} (reçu : ${found.unite})`,
+      )
+    }
+  }
+
+  return found
 }
 
 function toWh(value: number, unite: string | undefined): number {
@@ -68,71 +102,91 @@ function toWatts(value: number, unite: string | undefined): number {
 function toVa(value: number, unite: string | undefined): number {
   const unit = (unite ?? 'VA').toLowerCase()
   if (unit === 'kva') return Math.round(value * 1000)
-  if (unit === 'w') return Math.round(value)
   return Math.round(value)
 }
 
 export function parseDailyConsumption(input: unknown): DailyPoint[] {
   const payload = asPayload(input)
-  const grandeur = pickGrandeur(payload, ['EA', 'CONS'])
+  const grandeur = pickGrandeur(payload, 'daily')
   const points = grandeur?.points ?? []
   const out: DailyPoint[] = []
   for (const point of points) {
     if (!point.d) continue
+    if (point.d.length > 10 && point.d.slice(11) !== '00:00' && point.d.slice(11) !== '00:00:00') {
+      throw new Error(`Horodatage quotidien invalide : ${point.d}`)
+    }
     const value = numeric(point.v)
     if (value === null) continue
     out.push({ date: point.d.slice(0, 10), wh: toWh(value, grandeur?.unite) })
   }
-  return out.sort((a, b) => a.date.localeCompare(b.date))
+  return out.sort((a, b) => compareDates(a.date, b.date))
 }
 
 export function inferStepFromSpacing(points: { ts: string }[]): string {
-  if (points.length < 2) return 'PT60M'
-  const a = parseEnedisStamp(points[0].ts)
-  const b = parseEnedisStamp(points[1].ts)
-  const minutesA = a.hour * 60 + a.minute
-  const minutesB = b.hour * 60 + b.minute
-  let delta = minutesB - minutesA
-  if (a.date !== b.date) delta += 24 * 60
-  if (delta === 60) return 'PT60M'
-  if (delta === 30) return 'PT30M'
-  if (delta === 15) return 'PT15M'
-  if (delta === 10) return 'PT10M'
-  return delta >= 45 ? 'PT60M' : 'PT30M'
+  for (let i = 0; i + 1 < points.length; i++) {
+    const a = parseEnedisStamp(points[i].ts)
+    const b = parseEnedisStamp(points[i + 1].ts)
+    const minutesA = a.hour * 60 + a.minute
+    const minutesB = b.hour * 60 + b.minute
+    let delta = minutesB - minutesA
+    if (a.date !== b.date) delta += 24 * 60
+    if (delta <= 0) continue
+    if (delta === 60) return 'PT60M'
+    if (delta === 30) return 'PT30M'
+    if (delta === 15) return 'PT15M'
+    if (delta === 10) return 'PT10M'
+    return delta >= 45 ? 'PT60M' : 'PT30M'
+  }
+  return 'PT60M'
 }
 
 export function parseLoadCurve(input: unknown): LoadPoint[] {
   const payload = asPayload(input)
-  const grandeur = pickGrandeur(payload, ['PA', 'PMA'])
+  const grandeur = pickGrandeur(payload, 'load_curve')
   const raw = grandeur?.points ?? []
-  const stamped = raw
-    .filter((p) => p.d)
-    .map((p) => ({
-      ts: normalizeStamp(p.d as string),
-      watts: numeric(p.v),
-      step: p.p,
-      nature: p.n ?? null,
-    }))
+  const unite = grandeur?.unite
 
-  const inferred = inferStepFromSpacing(stamped)
+  let inferred: string | undefined
+  let inferredMinutes = 60
+  const getInferred = () => {
+    if (inferred === undefined) {
+      const sample: { ts: string }[] = []
+      for (let i = 0; i < raw.length && sample.length < 4; i++) {
+        const d = raw[i].d
+        if (d) sample.push({ ts: normalizeStamp(d) })
+      }
+      inferred = inferStepFromSpacing(sample)
+      inferredMinutes = stepMinutes(inferred)
+    }
+    return inferred
+  }
+
   const out: LoadPoint[] = []
-  for (const point of stamped) {
-    if (point.watts === null) continue
-    const step = point.step && stepMinutes(point.step, 0) > 0 ? point.step : inferred
+  for (let i = 0; i < raw.length; i++) {
+    const point = raw[i]
+    if (!point.d) continue
+    if (point.d.length < 16) {
+      throw new Error(`Horodatage de courbe de charge sans heure : ${point.d}`)
+    }
+    const watts = numeric(point.v)
+    if (watts === null) continue
+    const explicitMinutes = point.p ? stepMinutes(point.p, 0) : 0
+    const step = explicitMinutes > 0 ? (point.p as string) : getInferred()
+    const minutes = explicitMinutes > 0 ? explicitMinutes : inferredMinutes
     out.push({
-      ts: point.ts,
-      watts: toWatts(point.watts, grandeur?.unite),
+      ts: normalizeStamp(point.d),
+      watts: toWatts(watts, unite),
       step,
-      stepMinutes: stepMinutes(step, stepMinutes(inferred)),
-      nature: point.nature,
+      stepMinutes: minutes,
+      nature: point.n ?? null,
     })
   }
-  return out.sort((a, b) => a.ts.localeCompare(b.ts))
+  return out
 }
 
 export function parseMaxPower(input: unknown): MaxPowerPoint[] {
   const payload = asPayload(input)
-  const grandeur = pickGrandeur(payload, ['PMA', 'PA'])
+  const grandeur = pickGrandeur(payload, 'max_power')
   const points = grandeur?.points ?? []
   const out: MaxPowerPoint[] = []
   for (const point of points) {
@@ -142,7 +196,7 @@ export function parseMaxPower(input: unknown): MaxPowerPoint[] {
     const at = normalizeStamp(point.d)
     out.push({ date: at.slice(0, 10), va: toVa(value, grandeur?.unite), at })
   }
-  return out.sort((a, b) => a.date.localeCompare(b.date))
+  return out.sort((a, b) => compareDates(a.date, b.date))
 }
 
 export function detectGranularity(points: LoadPoint[]): 'hourly' | 'half-hour' | 'other' | 'none' {

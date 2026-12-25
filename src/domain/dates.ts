@@ -137,9 +137,62 @@ export function shiftStampMinutes(stamp: string, deltaMinutes: number): string {
 
 export function stepMinutes(step: string | undefined, fallback = 30): number {
   if (!step) return fallback
+  switch (step) {
+    case 'PT30M':
+      return 30
+    case 'PT60M':
+    case 'PT1H':
+      return 60
+    case 'PT15M':
+      return 15
+    case 'PT10M':
+      return 10
+    case 'PT5M':
+      return 5
+  }
   const match = /^PT(?:(\d+)H)?(?:(\d+)M)?$/.exec(step)
   if (!match) return fallback
   return Number(match[1] || 0) * 60 + Number(match[2] || 0) || fallback
+}
+
+const MONTH_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+function parseDigits(s: string, start: number, len: number): number {
+  let n = 0
+  for (let i = start; i < start + len; i++) {
+    const c = s.charCodeAt(i) - 48
+    if (c < 0 || c > 9) return -1
+    n = n * 10 + c
+  }
+  return n
+}
+
+/** Fast calendar check for `YYYY-MM-DD`, without allocating `Date` objects. */
+export function isValidIsoDate(date: string): boolean {
+  if (date.length !== 10 || date.charCodeAt(4) !== 45 || date.charCodeAt(7) !== 45) return false
+  const y = parseDigits(date, 0, 4)
+  const m = parseDigits(date, 5, 2)
+  const d = parseDigits(date, 8, 2)
+  if (y < 0 || m < 1 || m > 12 || d < 1) return false
+  const maxDay = m === 2 && ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 29 : MONTH_DAYS[m]
+  return d <= maxDay
+}
+
+/** Fast check for Enedis timestamps: `YYYY-MM-DD`, `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD HH:MM:SS` (`T` allowed). */
+export function isValidEnedisStamp(stamp: string): boolean {
+  const len = stamp.length
+  if (len !== 10 && len !== 16 && len !== 19) return false
+  if (!isValidIsoDate(stamp.slice(0, 10))) return false
+  if (len === 10) return true
+  const sep = stamp.charCodeAt(10)
+  if ((sep !== 32 && sep !== 84) || stamp.charCodeAt(13) !== 58) return false
+  const hour = parseDigits(stamp, 11, 2)
+  const minute = parseDigits(stamp, 14, 2)
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return false
+  if (len === 16) return true
+  if (stamp.charCodeAt(16) !== 58) return false
+  const second = parseDigits(stamp, 17, 2)
+  return second >= 0 && second <= 59
 }
 
 /** 01:00 UTC on the last Sunday of a month, when every EU clock changes. */
@@ -148,28 +201,101 @@ function clockChange(year: number, month: number): number {
   return last.getTime() - last.getUTCDay() * 86_400_000
 }
 
+type YearBounds = { start: number; end: number; spring: number; autumn: number }
+const yearBoundsCache = new Map<number, YearBounds>()
+
+function yearBounds(year: number): YearBounds {
+  let bounds = yearBoundsCache.get(year)
+  if (!bounds) {
+    bounds = {
+      start: Date.UTC(year, 0, 1),
+      end: Date.UTC(year + 1, 0, 1),
+      spring: clockChange(year, 3),
+      autumn: clockChange(year, 10),
+    }
+    yearBoundsCache.set(year, bounds)
+  }
+  return bounds
+}
+
+let lastYearBounds = yearBounds(2026)
+
 /** Paris offset from UTC in minutes. Arithmetic, because Intl is too slow for thousands of points. */
 export function parisOffsetMinutes(utcMs: number): 60 | 120 {
-  const year = new Date(utcMs).getUTCFullYear()
-  return utcMs >= clockChange(year, 3) && utcMs < clockChange(year, 10) ? 120 : 60
+  if (utcMs < lastYearBounds.start || utcMs >= lastYearBounds.end) {
+    lastYearBounds = yearBounds(new Date(utcMs).getUTCFullYear())
+  }
+  return utcMs >= lastYearBounds.spring && utcMs < lastYearBounds.autumn ? 120 : 60
+}
+
+/** Howard Hinnant's civil-from-date formula: days since 1970-01-01, pure integer math. */
+function daysFromCivil(year: number, month: number, day: number): number {
+  const y = month <= 2 ? year - 1 : year
+  const era = Math.floor(y / 400)
+  const yoe = y - era * 400
+  const doy = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy
+  return era * 146_097 + doe - 719_468
+}
+
+function wallUtcMs(stamp: string): number {
+  const y = parseDigits(stamp, 0, 4)
+  const m = parseDigits(stamp, 5, 2)
+  const d = parseDigits(stamp, 8, 2)
+  const dayMs = daysFromCivil(y, m, d) * 86_400_000
+  if (stamp.length < 13) return dayMs
+  const hour = parseDigits(stamp, 11, 2)
+  const minute = parseDigits(stamp, 14, 2)
+  const second = stamp.length >= 19 ? parseDigits(stamp, 17, 2) : 0
+  return dayMs + (hour * 3600 + minute * 60 + second) * 1000
 }
 
 /**
  * Every UTC instant (ms) that a Paris wall-clock stamp can name, earliest first.
- * Usually one. Two around the autumn change, none inside the skipped spring hour.
- * The edge of a change counts under both its old and new label, since an interval
- * ending at the change may be stamped either way.
+ * Usually one. Two in the repeated autumn hour, none inside the skipped spring hour.
  */
 export function parisToUtc(stamp: string): number[] {
-  const { date, hour, minute, second } = parseEnedisStamp(stamp)
-  const [y, m, d] = date.split('-').map(Number)
-  const wall = Date.UTC(y, m - 1, d, hour, minute, second)
-  return [120, 60]
-    .map((offset) => ({ offset, at: wall - offset * 60_000 }))
-    .filter(
-      ({ offset, at }) => parisOffsetMinutes(at) === offset || parisOffsetMinutes(at - 1) === offset,
-    )
-    .map(({ at }) => at)
+  const wall = wallUtcMs(stamp)
+  const at120 = wall - 7_200_000
+  const ok120 = parisOffsetMinutes(at120) === 120
+  const at60 = wall - 3_600_000
+  const ok60 = parisOffsetMinutes(at60) === 60
+  if (ok120 && ok60) return [at120, at60]
+  if (ok120) return [at120]
+  if (ok60) return [at60]
+  return []
+}
+
+/**
+ * When an interval ends exactly on a Paris DST change, Enedis may stamp its end with
+ * the pre-change offset (`02:00` CET in spring, `03:00` CEST in autumn). Returns that
+ * transition instant (ms), or `null` for every other wall-clock stamp.
+ */
+export function parisTransitionEndUtc(stamp: string): number | null {
+  if (stamp.length < 16) return null
+  const m = parseDigits(stamp, 5, 2)
+  if (m !== 3 && m !== 10) return null
+  const wall = wallUtcMs(stamp)
+  const at120 = wall - 7_200_000
+  if (parisOffsetMinutes(at120) !== 120 && parisOffsetMinutes(at120 - 1) === 120) return at120
+  const at60 = wall - 3_600_000
+  if (parisOffsetMinutes(at60) !== 60 && parisOffsetMinutes(at60 - 1) === 60) return at60
+  return null
+}
+
+/**
+ * Fast resolution for interval-end stamps: returns the single exact UTC instant (ms)
+ * for the 99.95% unambiguous case, or `-1` when the stamp is skipped, repeated, or on
+ * a DST transition edge and needs `parisToUtc`/`parisTransitionEndUtc`.
+ */
+export function parisExactUniqueUtc(stamp: string): number {
+  const wall = wallUtcMs(stamp)
+  const at120 = wall - 7_200_000
+  const ok120 = parisOffsetMinutes(at120) === 120
+  const at60 = wall - 3_600_000
+  const ok60 = parisOffsetMinutes(at60) === 60
+  if (ok120 === ok60) return -1
+  return ok120 ? at120 : at60
 }
 
 /** Length of a Paris calendar day: 1440, or 1380 and 1500 when the clocks change. */

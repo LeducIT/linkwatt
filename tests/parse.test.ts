@@ -87,3 +87,43 @@ describe('parseMaxPower', () => {
     expect(rows).toEqual([{ date: '2026-05-01', va: 2475, at: '2026-05-01 04:40:46' }])
   })
 })
+
+describe('dataset mismatch rejection', () => {
+  const daily = {
+    grandeur: [{ grandeurPhysique: 'EA', unite: 'Wh', points: [{ v: '6261', d: '2026-05-01' }] }],
+  }
+  const curve = {
+    grandeur: [
+      {
+        grandeurPhysique: 'PA',
+        unite: 'W',
+        points: [{ v: '420', d: '2026-05-01 01:00:00', p: 'PT60M' }],
+      },
+    ],
+  }
+  const maxPower = {
+    grandeur: [
+      { grandeurPhysique: 'PMA', unite: 'VA', points: [{ v: '2475', d: '2026-05-01 04:40:46' }] },
+    ],
+  }
+  const production = {
+    grandeur: [
+      {
+        grandeurMetier: 'PROD',
+        grandeurPhysique: 'EA',
+        unite: 'Wh',
+        points: [{ v: '1200', d: '2026-05-01' }],
+      },
+    ],
+  }
+
+  it('refuses mismatched physical quantities and units instead of falling back', () => {
+    expect(() => parseDailyConsumption(curve)).toThrow(/incompatible/i)
+    expect(() => parseDailyConsumption(maxPower)).toThrow(/incompatible/i)
+    expect(() => parseDailyConsumption(production)).toThrow(/production/i)
+    expect(() => parseLoadCurve(daily)).toThrow(/incompatible/i)
+    expect(() => parseLoadCurve(maxPower)).toThrow(/incompatible/i)
+    expect(() => parseMaxPower(daily)).toThrow(/incompatible/i)
+    expect(() => parseMaxPower(curve)).toThrow(/incompatible/i)
+  })
+})

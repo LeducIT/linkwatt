@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, eachDate, startOfWeek, stepMinutes } from '../src/domain/dates'
+import {
+  addDays,
+  eachDate,
+  isValidEnedisStamp,
+  isValidIsoDate,
+  startOfWeek,
+  stepMinutes,
+} from '../src/domain/dates'
 
 describe('dates', () => {
   it('adds days across month boundaries', () => {
@@ -19,5 +26,19 @@ describe('dates', () => {
     expect(stepMinutes('PT30M')).toBe(30)
     expect(stepMinutes('PT60M')).toBe(60)
     expect(stepMinutes('PT1H')).toBe(60)
+    expect(stepMinutes('PT15M')).toBe(15)
+    expect(stepMinutes('PT1H30M')).toBe(90)
+  })
+
+  it('validates ISO dates and Enedis timestamps including leap years', () => {
+    expect(isValidIsoDate('2024-02-29')).toBe(true)
+    expect(isValidIsoDate('2026-02-29')).toBe(false)
+    expect(isValidIsoDate('2026-02-31')).toBe(false)
+    expect(isValidIsoDate('2026-13-01')).toBe(false)
+    expect(isValidEnedisStamp('2026-10-25')).toBe(true)
+    expect(isValidEnedisStamp('2026-10-25 02:30')).toBe(true)
+    expect(isValidEnedisStamp('2026-10-25T02:30:00')).toBe(true)
+    expect(isValidEnedisStamp('2026-10-25 24:00:00')).toBe(false)
+    expect(isValidEnedisStamp('2026-02-29 12:00:00')).toBe(false)
   })
 })

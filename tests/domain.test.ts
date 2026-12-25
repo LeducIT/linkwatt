@@ -19,8 +19,12 @@ describe('Paris time', () => {
     const iso = (stamp: string) => parisToUtc(stamp).map((at) => new Date(at).toISOString().slice(0, 16))
     expect(iso('2026-07-01 12:00:00')).toEqual(['2026-07-01T10:00'])
     expect(iso('2026-01-01')).toEqual(['2025-12-31T23:00'])
+    expect(iso('2026-10-25 02:00:00')).toEqual(['2026-10-25T00:00', '2026-10-25T01:00'])
     expect(iso('2026-10-25 02:30:00')).toEqual(['2026-10-25T00:30', '2026-10-25T01:30'])
+    expect(iso('2026-10-25 03:00:00')).toEqual(['2026-10-25T02:00'])
+    expect(iso('2026-03-29 02:00:00')).toEqual([])
     expect(iso('2026-03-29 02:30:00')).toEqual([])
+    expect(iso('2026-03-29 03:00:00')).toEqual(['2026-03-29T01:00'])
   })
 
   it('knows 23-hour and 25-hour days', () => {
@@ -68,15 +72,66 @@ describe('load curve to UTC intervals', () => {
   })
 
   it('accepts the clock change stamped 03:00 instead of 02:00', () => {
-    const { points } = day('2026-10-25', 60)
-    const repeated = points.map((p, i) => (i === 2 ? { ...p, d: '2026-10-25 03:00:00' } : p))
-    expect(convert(repeated)).toEqual(convert(points))
+    for (const [minutes, changeIdx] of [
+      [60, 2],
+      [30, 5],
+    ] as const) {
+      const { points } = day('2026-10-25', minutes)
+      const repeated = points.map((p, i) => (i === changeIdx ? { ...p, d: '2026-10-25 03:00:00' } : p))
+      expect(convert(repeated)).toEqual(convert(points))
+    }
   })
 
-  it('leaves a gap when the repeated hour is published once', () => {
-    const { points } = day('2026-10-25', 60)
+  it('leaves a gap without shifting 03:00 UTC when the repeated hour is published once', () => {
+    const { start, points } = day('2026-10-25', 60)
     const once = points.filter((_, i) => i !== 2)
-    expect(convert(once)).toHaveLength(24)
+    const intervals = convert(once)
+    expect(intervals).toHaveLength(24)
+    expect(intervals).toEqual(
+      points
+        .map((point, i) => ({
+          startUtc: start / 1000 + i * 3600,
+          minutes: 60,
+          wh: point.v,
+        }))
+        .filter((_, i) => i !== 2),
+    )
+  })
+
+  it('does not shift a standalone 03:00 point on the autumn clock change', () => {
+    expect(convert([{ v: 600, d: '2026-10-25 03:00:00', p: 'PT60M' }])).toEqual([
+      { startUtc: Date.UTC(2026, 9, 25, 1, 0, 0) / 1000, minutes: 60, wh: 600 },
+    ])
+    expect(convert([{ v: 600, d: '2026-10-25 03:00:00', p: 'PT30M' }])).toEqual([
+      { startUtc: Date.UTC(2026, 9, 25, 1, 30, 0) / 1000, minutes: 30, wh: 300 },
+    ])
+  })
+
+  it('uses payload order to keep the second 02:00 at 01:00Z when the first 02:00 is missing', () => {
+    const { start, points } = day('2026-10-25', 30)
+    const missingFirst0200 = points.filter((_, i) => i !== 3)
+    expect(convert(missingFirst0200)).toEqual(
+      points
+        .map((point, i) => ({
+          startUtc: start / 1000 + i * 1800,
+          minutes: 30,
+          wh: point.v / 2,
+        }))
+        .filter((_, i) => i !== 3),
+    )
+  })
+
+  it('infers hourly step when omitted around the repeated autumn hour', () => {
+    const intervals = convert([
+      { v: 100, d: '2026-10-25 02:00:00' },
+      { v: 200, d: '2026-10-25 02:00:00' },
+      { v: 300, d: '2026-10-25 03:00:00' },
+    ])
+    expect(intervals).toEqual([
+      { startUtc: Date.UTC(2026, 9, 24, 23, 0, 0) / 1000, minutes: 60, wh: 100 },
+      { startUtc: Date.UTC(2026, 9, 25, 0, 0, 0) / 1000, minutes: 60, wh: 200 },
+      { startUtc: Date.UTC(2026, 9, 25, 1, 0, 0) / 1000, minutes: 60, wh: 300 },
+    ])
   })
 })
 
