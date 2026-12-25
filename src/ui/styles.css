@@ -1,0 +1,29 @@
+:root {
+  color-scheme: dark;
+  --canvas: #0d1412;
+  --text: #f4efe4;
+  --muted: #b7c2bb;
+  --accent: #7ddecf;
+  font-family: system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--text);
+}
+
+main {
+  max-width: 36rem;
+  margin: 20vh auto 0;
+  padding: 0 1.5rem;
+  line-height: 1.6;
+}
+
+p {
+  color: var(--muted);
+}
+
+a {
+  color: var(--accent);
+}
