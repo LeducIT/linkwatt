@@ -111,7 +111,7 @@ An Access application on the whole hostname stops requests at Cloudflare's edge,
 
 On those paths the Worker is then the only check: it still rejects any request without a valid token or Access JWT, but Access does not log bypassed requests. Keep `ACCESS_AUD` set to the AUD tag of the first application.
 
-To keep Access in front of those paths instead, or to reach other read-only `/api/*` routes from a script, use an Access [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/) with a **Service Auth** policy. The client then sends the `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers along with its Bearer token.
+To keep Access in front of those paths instead, or to reach specific read-only `/api/*` paths from a script, give that second path-limited application a **Service Auth** policy with an Access [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/) instead of Bypass, keeping `ACCESS_AUD` set to the first application's AUD. Limit its paths to the Bearer routes the client needs (never the whole hostname or Access-only routes such as `/api/tokens`, `/api/settings` or `/api/sync`). Never attach a **Service Auth** policy to the main application: Access would issue a service JWT with `ACCESS_AUD`, which the Worker accepts as a full Access session — letting a client that omits `Authorization: Bearer ...` call `POST /api/tokens` to mint `push` tokens and bypass Bearer scopes and revocation. With a separate path-limited application and separate AUD, the client sends `CF-Access-Client-Id` and `CF-Access-Client-Secret` alongside its Bearer token, and the Worker rejects the service JWT on its own.
 
 ## Privacy
 

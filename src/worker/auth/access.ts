@@ -146,6 +146,7 @@ async function fetchJwks(
       if (jwk.kty !== 'RSA') continue
       if (typeof jwk.kid !== 'string' || jwk.kid.length === 0) continue
       if (typeof jwk.n !== 'string' || typeof jwk.e !== 'string') continue
+      if (!decodeBase64Url(jwk.n) || !decodeBase64Url(jwk.e)) continue
       if (jwk.use !== undefined && jwk.use !== 'sig') continue
       if (jwk.alg !== undefined && jwk.alg !== 'RS256') continue
       try {
@@ -156,12 +157,16 @@ async function fetchJwks(
           false,
           ['verify'],
         )
+        const modulusLength = (key.algorithm as { modulusLength?: number }).modulusLength
+        if (typeof modulusLength === 'number' && modulusLength < 2048) continue
         keys.set(jwk.kid, key)
       } catch {
         // Ignore malformed individual key entries without discarding valid keys.
       }
     }
-    return keys
+    // Treat an empty or all-malformed JWKS as a failed fetch so cached keys stay intact
+    // and retries follow the failure cooldown instead of the refresh cooldown.
+    return keys.size > 0 ? keys : null
   } catch {
     return null
   }

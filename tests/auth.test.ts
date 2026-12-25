@@ -353,6 +353,75 @@ describe('JWKS fetch limits', () => {
     expect((await verify(nowMs + 50)).ok).toBe(true)
     expect(certs.calls).toBe(2)
   })
+
+  it('treats an empty or all-malformed JWKS as a failure and retries after the failure cooldown', async () => {
+    for (const badBody of [
+      { keys: [] },
+      {
+        keys: [
+          { kty: 'RSA', kid: 'bad-rsa', n: '!!!', e: 'AQAB' },
+          { kty: 'RSA', kid: 'tiny-rsa', n: 'AAAA', e: 'AQAB' },
+          { kty: 'EC', kid: 'ec-key' },
+        ],
+      },
+    ]) {
+      clearJwksCache()
+      const certs = fakeCerts(async () => Response.json(badBody))
+      const nowMs = Date.now()
+      const jwt = await signJwt(primaryKey)
+      const verify = async (atMs: number) =>
+        (await verifyAccessJwt(jwt, config, { nowMs: atMs, fetcher: certs.fetcher })).ok
+
+      expect(await verify(nowMs)).toBe(false)
+      expect(certs.calls).toBe(1)
+
+      certs.respond = serve(primaryKey)
+      expect(await verify(nowMs + JWKS_FAILURE_COOLDOWN_MS - 1)).toBe(false)
+      expect(certs.calls).toBe(1)
+      expect(await verify(nowMs + JWKS_FAILURE_COOLDOWN_MS)).toBe(true)
+      expect(certs.calls).toBe(2)
+    }
+  })
+
+  it('keeps cached keys and uses the failure cooldown when a refresh returns an empty or all-malformed JWKS', async () => {
+    const certs = fakeCerts(serve(primaryKey))
+    const nowMs = Date.now()
+    const verify = async (key: TestSigningKey, atMs: number) =>
+      (await verifyAccessJwt(await signJwt(key), config, { nowMs: atMs, fetcher: certs.fetcher })).ok
+
+    expect(await verify(primaryKey, nowMs)).toBe(true)
+    expect(certs.calls).toBe(1)
+
+    certs.respond = async () =>
+      Response.json({ keys: [{ kty: 'RSA', kid: 'broken', n: '!!!', e: 'AQAB' }] })
+    const refreshAt = nowMs + JWKS_REFRESH_COOLDOWN_MS
+    expect(await verify(rotatedKey, refreshAt)).toBe(false)
+    expect(certs.calls).toBe(2)
+
+    // Previously cached keys remain usable.
+    expect(await verify(primaryKey, refreshAt + 1)).toBe(true)
+    expect(certs.calls).toBe(2)
+
+    // Recovery happens after the 5 s failure cooldown, not the 30 s refresh cooldown.
+    certs.respond = serve(rotatedKey)
+    expect(await verify(rotatedKey, refreshAt + JWKS_FAILURE_COOLDOWN_MS - 1)).toBe(false)
+    expect(certs.calls).toBe(2)
+    expect(await verify(rotatedKey, refreshAt + JWKS_FAILURE_COOLDOWN_MS)).toBe(true)
+    expect(certs.calls).toBe(3)
+  })
+
+  it('ignores individual malformed keys when the JWKS still contains a valid key', async () => {
+    const certs = fakeCerts(async () =>
+      Response.json({
+        keys: [{ kty: 'RSA', kid: 'bad-rsa', n: '!!!', e: 'AQAB' }, primaryKey.publicJwk],
+      }),
+    )
+    const result = await verifyAccessJwt(await signJwt(primaryKey), config, {
+      fetcher: certs.fetcher,
+    })
+    expect(result.ok).toBe(true)
+    expect(certs.calls).toBe(1)
+  })
 })
 
 describe('Fail-closed config and gated local dev bypass', () => {
@@ -674,5 +743,73 @@ describe('API / MCP Bearer tokens CRUD and scope enforcement', () => {
       })
       expect(res.status).toBe(401)
     }
+  })
+
+  it('rejects a separate-AUD service JWT on its own while enforcing Bearer scopes alongside it', async () => {
+    const createRes = await call('/api/tokens', {
+      method: 'POST',
+      headers: { ...(await accessHeaders()), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Scoped Reader', scope: 'read' }),
+    })
+    const readTok = (await createRes.json()) as { id: string; token: string }
+
+    const serviceJwt = await signJwt(primaryKey, {
+      aud: ['aud-separate-service-auth-app'],
+      email: undefined,
+      nbf: undefined,
+    })
+
+    // Without a Bearer token, the separate-AUD service JWT cannot mint tokens or read data.
+    const mintAttempt = await call('/api/tokens', {
+      method: 'POST',
+      headers: {
+        'Cf-Access-Jwt-Assertion': serviceJwt,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Escalated', scope: 'push' }),
+    })
+    expect(mintAttempt.status).toBe(401)
+
+    // Alongside a read Bearer token, Bearer scopes and revocation remain enforced.
+    const allowedRead = await call('/api/dashboard', {
+      headers: {
+        'Cf-Access-Jwt-Assertion': serviceJwt,
+        Authorization: `Bearer ${readTok.token}`,
+      },
+    })
+    expect(allowedRead.status).toBe(503)
+    await waitForBackground(allowedRead)
+
+    const forbiddenPush = await call('/api/ingest', {
+      method: 'POST',
+      headers: {
+        'Cf-Access-Jwt-Assertion': serviceJwt,
+        Authorization: `Bearer ${readTok.token}`,
+      },
+    })
+    expect(forbiddenPush.status).toBe(403)
+
+    const forbiddenMint = await call('/api/tokens', {
+      method: 'POST',
+      headers: {
+        'Cf-Access-Jwt-Assertion': serviceJwt,
+        Authorization: `Bearer ${readTok.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Escalated', scope: 'push' }),
+    })
+    expect(forbiddenMint.status).toBe(403)
+
+    await call(`/api/tokens/${readTok.id}`, {
+      method: 'DELETE',
+      headers: await accessHeaders(),
+    })
+    const revokedRead = await call('/api/dashboard', {
+      headers: {
+        'Cf-Access-Jwt-Assertion': serviceJwt,
+        Authorization: `Bearer ${readTok.token}`,
+      },
+    })
+    expect(revokedRead.status).toBe(401)
   })
 })
