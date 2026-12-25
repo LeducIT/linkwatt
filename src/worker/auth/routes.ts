@@ -12,6 +12,10 @@ function parseCreateTokenBody(
   if (typeof name !== 'string') {
     return { ok: false, error: 'Le nom du jeton est requis' }
   }
+  // SQLite's length() stops at NUL, so the table's CHECK would fail with a 500.
+  if (/\p{Cc}/u.test(name)) {
+    return { ok: false, error: 'Le nom du jeton contient des caractères non autorisés' }
+  }
   const trimmedName = name.trim()
   if (trimmedName.length === 0) {
     return { ok: false, error: 'Le nom du jeton est requis' }

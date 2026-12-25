@@ -1,4 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  clearJwksCache,
+  JWKS_FAILURE_COOLDOWN_MS,
+  JWKS_REFRESH_COOLDOWN_MS,
+  parseAccessConfig,
+  verifyAccessJwt,
+} from '../src/worker/auth/access'
 import { hashApiToken, TOKEN_FORMAT_RE } from '../src/worker/auth/tokens'
 import { migrate, startWorker } from './worker-env'
 
@@ -222,7 +229,7 @@ describe('Cloudflare Access JWT verification', () => {
     expect(res.status).toBe(401)
   })
 
-  it('caches JWKS and refreshes automatically on key rotation (unknown kid)', async () => {
+  it('caches JWKS and does not refetch for unknown kids within the cooldown', async () => {
     const freshWorker = await startWorker({
       bindings: { ACCESS_TEAM_DOMAIN: TEAM_DOMAIN, ACCESS_AUD: AUD },
       outboundHandler: (request) => {
@@ -246,18 +253,105 @@ describe('Cloudflare Access JWT verification', () => {
       expect((await fetchWithJwt(jwt1)).status).toBe(503)
       expect(freshWorker.outbound).toEqual([CERTS_URL])
 
-      // Rotate JWKS to rotatedKey; unknown kid triggers a refresh and succeeds.
-      activeJwks = [rotatedKey.publicJwk]
-      const jwt2 = await signJwt(rotatedKey)
-      expect((await fetchWithJwt(jwt2)).status).toBe(503)
-      expect(freshWorker.outbound).toEqual([CERTS_URL, CERTS_URL])
-
-      // Unknown kid not in rotated JWKS still fails closed.
-      const jwtRogue = await signJwt(rogueKey)
-      expect((await fetchWithJwt(jwtRogue)).status).toBe(401)
+      // Forged kids fail closed without driving further fetches.
+      for (let i = 0; i < 10; i++) {
+        const forged = await signJwt(rogueKey, {}, { kid: `forged-${i}` })
+        expect((await fetchWithJwt(forged)).status).toBe(401)
+      }
+      expect(freshWorker.outbound).toEqual([CERTS_URL])
     } finally {
       await freshWorker.stop()
     }
+  })
+
+  it('answers 401 instead of hanging when the certs endpoint stalls', async () => {
+    const stalledWorker = await startWorker({
+      bindings: { ACCESS_TEAM_DOMAIN: TEAM_DOMAIN, ACCESS_AUD: AUD },
+      outboundHandler: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 8_000))
+        return Response.json({ keys: activeJwks })
+      },
+    })
+    try {
+      await migrate(stalledWorker.db)
+      const headers = { 'Cf-Access-Jwt-Assertion': await signJwt(primaryKey) }
+      const responses = await Promise.all(
+        [1, 2, 3].map(() =>
+          stalledWorker.mf.dispatchFetch('http://localhost/api/dashboard', { headers }),
+        ),
+      )
+      expect(responses.map((res) => res.status)).toEqual([401, 401, 401])
+      expect(stalledWorker.outbound).toEqual([CERTS_URL])
+    } finally {
+      await stalledWorker.stop()
+    }
+  }, 30_000)
+})
+
+describe('JWKS fetch limits', () => {
+  const config = parseAccessConfig({ ACCESS_TEAM_DOMAIN: TEAM_DOMAIN, ACCESS_AUD: AUD })!
+
+  beforeEach(() => clearJwksCache())
+
+  /** A fetcher whose behaviour can be swapped, counting its calls. */
+  function fakeCerts(initial: () => Promise<Response>) {
+    const certs = {
+      calls: 0,
+      respond: initial,
+      fetcher: (async () => {
+        certs.calls++
+        return certs.respond()
+      }) as unknown as typeof fetch,
+    }
+    return certs
+  }
+
+  const serve = (key: TestSigningKey) => async () => Response.json({ keys: [key.publicJwk] })
+
+  it('picks up a rotated key once the refresh cooldown has passed', async () => {
+    const certs = fakeCerts(serve(primaryKey))
+    const nowMs = Date.now()
+    const verify = async (key: TestSigningKey, atMs: number) =>
+      (await verifyAccessJwt(await signJwt(key), config, { nowMs: atMs, fetcher: certs.fetcher })).ok
+
+    expect(await verify(primaryKey, nowMs)).toBe(true)
+    certs.respond = serve(rotatedKey)
+    expect(await verify(rotatedKey, nowMs + JWKS_REFRESH_COOLDOWN_MS - 1)).toBe(false)
+    expect(certs.calls).toBe(1)
+    expect(await verify(rotatedKey, nowMs + JWKS_REFRESH_COOLDOWN_MS)).toBe(true)
+    expect(certs.calls).toBe(2)
+  })
+
+  it('waits for the failure cooldown before retrying a failing endpoint', async () => {
+    const certs = fakeCerts(async () => new Response('down', { status: 503 }))
+    const nowMs = Date.now()
+    const jwt = await signJwt(primaryKey)
+    const verify = async (atMs: number) =>
+      (await verifyAccessJwt(jwt, config, { nowMs: atMs, fetcher: certs.fetcher })).ok
+
+    expect(await verify(nowMs)).toBe(false)
+    certs.respond = serve(primaryKey)
+    expect(await verify(nowMs + JWKS_FAILURE_COOLDOWN_MS - 1)).toBe(false)
+    expect(certs.calls).toBe(1)
+    expect(await verify(nowMs + JWKS_FAILURE_COOLDOWN_MS)).toBe(true)
+    expect(certs.calls).toBe(2)
+  })
+
+  it('gives up on a fetch that never settles, even if it ignores the abort signal', async () => {
+    const certs = fakeCerts(() => new Promise<Response>(() => {}))
+    const nowMs = Date.now()
+    const jwt = await signJwt(primaryKey)
+    const verify = (atMs: number) =>
+      verifyAccessJwt(jwt, config, { nowMs: atMs, jwksTimeoutMs: 50, fetcher: certs.fetcher })
+
+    const results = await Promise.all([verify(nowMs), verify(nowMs)])
+    expect(results.map((result) => result.ok)).toEqual([false, false])
+    expect(certs.calls).toBe(1)
+
+    // The dead fetch is replaced rather than awaited forever.
+    certs.respond = serve(primaryKey)
+    expect((await verify(nowMs + 50)).ok).toBe(true)
+    expect(certs.calls).toBe(2)
   })
 })
 
@@ -366,6 +460,15 @@ describe('API / MCP Bearer tokens CRUD and scope enforcement', () => {
       body: JSON.stringify({ name: 'Bad', scope: 'admin' }),
     })
     expect(badScope.status).toBe(400)
+
+    for (const name of ['\0hidden', 'two\nlines']) {
+      const badName = await call('/api/tokens', {
+        method: 'POST',
+        headers: { ...(await accessHeaders()), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      })
+      expect(badName.status).toBe(400)
+    }
 
     // Create a read token (default scope).
     const createRes = await call('/api/tokens', {

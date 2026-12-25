@@ -17,18 +17,29 @@ export type AccessVerifyResult = { ok: true; principal: AccessPrincipal } | { ok
 const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/
 const DEFAULT_JWKS_TTL_MS = 5 * 60 * 1000
+const DEFAULT_JWKS_TIMEOUT_MS = 5_000
+/** Minimum delay between two refreshes of a still valid cache for an unknown `kid`. */
+export const JWKS_REFRESH_COOLDOWN_MS = 30_000
+/** Minimum delay between two attempts while the certs endpoint is failing. */
+export const JWKS_FAILURE_COOLDOWN_MS = 5_000
 
-type CachedJwks = {
-  keys: Map<string, CryptoKey>
-  expiresAt: number
+type JwksKeys = Map<string, CryptoKey>
+
+type PendingJwks = {
+  startedAt: number
+  promise: Promise<JwksKeys | null>
 }
 
-const jwksCache = new Map<string, CachedJwks>()
-const inFlightJwks = new Map<string, Promise<Map<string, CryptoKey> | null>>()
+type JwksState = {
+  cached?: { keys: JwksKeys; expiresAt: number }
+  lastFetch?: { startedAt: number; ok: boolean }
+  pending?: PendingJwks
+}
+
+const jwksStates = new Map<string, JwksState>()
 
 export function clearJwksCache(): void {
-  jwksCache.clear()
-  inFlightJwks.clear()
+  jwksStates.clear()
 }
 
 /**
@@ -115,10 +126,13 @@ function parseJsonObject(bytes: Uint8Array): Record<string, unknown> | null {
 async function fetchJwks(
   certsUrl: string,
   fetcher: typeof fetch,
-): Promise<Map<string, CryptoKey> | null> {
+  timeoutMs: number,
+): Promise<JwksKeys | null> {
   try {
     const response = await fetcher(certsUrl, {
       headers: { Accept: 'application/json' },
+      // Also aborts a stalled response body.
+      signal: AbortSignal.timeout(timeoutMs),
     })
     if (!response.ok) return null
     const body: unknown = await response.json()
@@ -153,31 +167,76 @@ async function fetchJwks(
   }
 }
 
+/**
+ * Waits with a timer owned by the current request. The shared fetch belongs to the request
+ * that started it: if Workers cancels that request, neither the fetch nor its abort signal
+ * may ever settle.
+ */
+function withDeadline(promise: Promise<JwksKeys | null>, ms: number): Promise<JwksKeys | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms)
+    void promise.then((keys) => {
+      clearTimeout(timer)
+      resolve(keys)
+    })
+  })
+}
+
+function startJwksFetch(
+  state: JwksState,
+  certsUrl: string,
+  nowMs: number,
+  ttlMs: number,
+  timeoutMs: number,
+  fetcher: typeof fetch,
+): PendingJwks {
+  const pending: PendingJwks = {
+    startedAt: nowMs,
+    promise: fetchJwks(certsUrl, fetcher, timeoutMs).then((keys) => {
+      // A fetch that was given up on and replaced must not overwrite newer results.
+      if (state.pending !== pending) return keys
+      state.pending = undefined
+      state.lastFetch = { startedAt: nowMs, ok: keys !== null }
+      if (keys) state.cached = { keys, expiresAt: nowMs + ttlMs }
+      return keys
+    }),
+  }
+  state.pending = pending
+  return pending
+}
+
 async function resolveSigningKey(
   certsUrl: string,
   kid: string,
   nowMs: number,
   ttlMs: number,
+  timeoutMs: number,
   fetcher: typeof fetch,
 ): Promise<CryptoKey | null> {
-  const cached = jwksCache.get(certsUrl)
-  if (cached && nowMs < cached.expiresAt) {
-    const hit = cached.keys.get(kid)
+  let state = jwksStates.get(certsUrl)
+  if (!state) {
+    state = {}
+    jwksStates.set(certsUrl, state)
+  }
+
+  const fresh = state.cached !== undefined && nowMs < state.cached.expiresAt
+  if (fresh) {
+    const hit = state.cached?.keys.get(kid)
     if (hit) return hit
   }
 
-  let pending = inFlightJwks.get(certsUrl)
-  if (!pending) {
-    pending = fetchJwks(certsUrl, fetcher).finally(() => {
-      inFlightJwks.delete(certsUrl)
-    })
-    inFlightJwks.set(certsUrl, pending)
+  let pending = state.pending
+  if (!pending && state.lastFetch) {
+    // The `kid` is not authenticated yet, so forged ones must not drive the fetch rate.
+    const elapsed = nowMs - state.lastFetch.startedAt
+    if (!state.lastFetch.ok && elapsed < JWKS_FAILURE_COOLDOWN_MS) return null
+    if (state.lastFetch.ok && fresh && elapsed < JWKS_REFRESH_COOLDOWN_MS) return null
   }
-  const freshKeys = await pending
-  if (!freshKeys) return null
-
-  jwksCache.set(certsUrl, { keys: freshKeys, expiresAt: nowMs + ttlMs })
-  return freshKeys.get(kid) ?? null
+  if (!pending || nowMs - pending.startedAt >= timeoutMs) {
+    pending = startJwksFetch(state, certsUrl, nowMs, ttlMs, timeoutMs, fetcher)
+  }
+  const keys = await withDeadline(pending.promise, timeoutMs)
+  return keys?.get(kid) ?? null
 }
 
 function matchesAudience(aud: unknown, expectedAud: string): boolean {
@@ -191,7 +250,7 @@ function matchesAudience(aud: unknown, expectedAud: string): boolean {
 export async function verifyAccessJwt(
   token: string,
   config: AccessConfig,
-  options?: { nowMs?: number; jwksTtlMs?: number; fetcher?: typeof fetch },
+  options?: { nowMs?: number; jwksTtlMs?: number; jwksTimeoutMs?: number; fetcher?: typeof fetch },
 ): Promise<AccessVerifyResult> {
   const parts = token.split('.')
   if (parts.length !== 3) return { ok: false, reason: 'malformed_jwt' }
@@ -251,6 +310,7 @@ export async function verifyAccessJwt(
     header.kid,
     nowMs,
     options?.jwksTtlMs ?? DEFAULT_JWKS_TTL_MS,
+    options?.jwksTimeoutMs ?? DEFAULT_JWKS_TIMEOUT_MS,
     options?.fetcher ?? fetch,
   )
   if (!key) return { ok: false, reason: 'unknown_kid' }
