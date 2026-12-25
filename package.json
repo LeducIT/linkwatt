@@ -21,8 +21,11 @@
   },
   "cloudflare": {
     "bindings": {
-      "ACCESS_PASSWORD": {
-        "description": "Not used while Linkwatt is being rewritten: the app serves no private data yet. Any value is accepted. Cloudflare Access will replace it."
+      "ACCESS_TEAM_DOMAIN": {
+        "description": "Your Cloudflare Zero Trust team domain (for example: my-team.cloudflareaccess.com)."
+      },
+      "ACCESS_AUD": {
+        "description": "Application Audience (AUD) tag of the Cloudflare Access application protecting Linkwatt."
       }
     }
   },

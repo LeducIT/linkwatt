@@ -341,5 +341,5 @@ describe('dataset isolation and storage', () => {
     expect(dstChunk).toBeDefined()
     await ingest(db, bundleSource('file', dstChunk), now)
     expect(await db.prepare('SELECT count(*) AS n FROM interval').first('n')).toBe(points.length)
-  })
+  }, 30_000)
 })

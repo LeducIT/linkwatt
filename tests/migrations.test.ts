@@ -51,6 +51,27 @@ describe('upgrading a v1 database', () => {
     expect(await dump()).toEqual(before)
     for (const sql of v1Writes) await run(sql)
   })
+
+  it('upgrades a v1+0002 database cleanly to 0003 without losing rows', async () => {
+    await migrate(db)
+    const fresh = await schema()
+    const other = await startWorker()
+    try {
+      db = other.db
+      await migrate(db, 0, 2)
+      for (const sql of v1Writes) await run(sql)
+      await run(
+        "INSERT INTO day (date, official_wh, expected_minutes) VALUES ('2026-05-01', 6100, 1440)",
+      )
+      await migrate(db, 2)
+      expect(await schema()).toEqual(fresh)
+      expect(await rows('SELECT date, official_wh FROM day')).toEqual([
+        { date: '2026-05-01', official_wh: 6100 },
+      ])
+    } finally {
+      await other.stop()
+    }
+  })
 })
 
 describe('schema', () => {
@@ -95,6 +116,26 @@ describe('schema', () => {
     ['an unknown tariff kind', "INSERT INTO tariff VALUES (1, '2026-01-01', 'ejp', 9, 10)"],
     ['a price without a tariff', "INSERT INTO tariff_price VALUES (9, 'hp', 1)"],
     ['an unknown dataset', "INSERT INTO sync_job (dataset) VALUES ('gas')"],
+    [
+      'an unknown api_token scope',
+      `INSERT INTO api_token (id, name, token_prefix, token_hash, scope, created_at)
+       VALUES ('t1', 'Test', 'lw_123456789', '${'a'.repeat(64)}', 'admin', '2026-05-01T00:00:00Z')`,
+    ],
+    [
+      'a blank api_token name',
+      `INSERT INTO api_token (id, name, token_prefix, token_hash, scope, created_at)
+       VALUES ('t2', '   ', 'lw_123456789', '${'b'.repeat(64)}', 'read', '2026-05-01T00:00:00Z')`,
+    ],
+    [
+      'a short api_token hash',
+      `INSERT INTO api_token (id, name, token_prefix, token_hash, scope, created_at)
+       VALUES ('t3', 'Short', 'lw_123456789', 'deadbeef', 'read', '2026-05-01T00:00:00Z')`,
+    ],
+    [
+      'a non-hex api_token hash',
+      `INSERT INTO api_token (id, name, token_prefix, token_hash, scope, created_at)
+       VALUES ('t4', 'NonHex', 'lw_123456789', '${'z'.repeat(64)}', 'push', '2026-05-01T00:00:00Z')`,
+    ],
   ])('rejects %s', async (_, sql) => {
     await expect(run(sql)).rejects.toThrow(/constraint/i)
   })
