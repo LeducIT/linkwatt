@@ -1,15 +1,17 @@
 import { z } from 'zod'
 import { minutesInDay } from '../../domain/dates'
 import { meterDatasets, type MeterDataset, type Readings } from '../../domain/readings'
-import { MAX_BUNDLE_POINTS, type IngestSource } from './source'
+import type { IngestSource } from './source'
 
 export type IngestResult = Partial<Record<MeterDataset, number>>
 
 // D1 caps a bound value at 2 MB and a Free invocation at 50 queries, so rows travel
 // as bounded JSON chunks with a strict statement ceiling per invocation.
+// The row ceiling is not a CPU bound: bundles are limited by MAX_BUNDLE_POINTS, and a
+// Conso API caller bounds its date range (7 days of half-hourly points are 336 rows).
 export const ROWS_PER_STATEMENT = 1_000
 export const MAX_STATEMENTS_PER_BATCH = 50
-export const MAX_ROWS_PER_INGEST = MAX_BUNDLE_POINTS
+export const MAX_ROWS_PER_INGEST = 2_000
 
 function insertRows(db: D1Database, sql: string, rows: unknown[][]): D1PreparedStatement[] {
   const statements: D1PreparedStatement[] = []
@@ -97,6 +99,10 @@ function describe(error: unknown): string {
 /**
  * Reads a source and stores it. Data and job status commit together, so a failed
  * write leaves nothing behind. Reading the same data twice changes nothing.
+ *
+ * The database holds a single meter: no table has a meter key and no identity reaches
+ * this function, so another meter's rows silently replace these for the same dates.
+ * Whatever exposes a source must first make sure that the data is this meter's.
  */
 export async function ingest(
   db: D1Database,

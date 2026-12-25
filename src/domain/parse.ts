@@ -8,6 +8,8 @@ export type LoadPoint = {
   stepMinutes: number
   nature: string | null
 }
+/** A stamped slot of the load curve. `watts` is null when Enedis published no reading. */
+export type LoadSlot = Omit<LoadPoint, 'watts'> & { watts: number | null }
 export type MaxPowerPoint = { date: string; va: number; at: string }
 
 type RawPoint = {
@@ -140,7 +142,22 @@ export function inferStepFromSpacing(points: { ts: string }[]): string {
   return 'PT60M'
 }
 
-export function parseLoadCurve(input: unknown): LoadPoint[] {
+/** The step of a load curve whose points carry no `p`, from the spacing of its first stamps. */
+export function inferLoadStep(points: { d?: string }[]): string {
+  const sample: { ts: string }[] = []
+  for (let i = 0; i < points.length && sample.length < 4; i++) {
+    const d = points[i].d
+    if (d) sample.push({ ts: normalizeStamp(d) })
+  }
+  return inferStepFromSpacing(sample)
+}
+
+/**
+ * Keeps one slot per stamped point, null readings included: in the repeated autumn
+ * hour, only the position of a point tells which of the two instants its stamp names.
+ * `toIntervals()` drops the null readings once every instant is resolved.
+ */
+export function parseLoadCurve(input: unknown): LoadSlot[] {
   const payload = asPayload(input)
   const grandeur = pickGrandeur(payload, 'load_curve')
   const raw = grandeur?.points ?? []
@@ -150,18 +167,13 @@ export function parseLoadCurve(input: unknown): LoadPoint[] {
   let inferredMinutes = 60
   const getInferred = () => {
     if (inferred === undefined) {
-      const sample: { ts: string }[] = []
-      for (let i = 0; i < raw.length && sample.length < 4; i++) {
-        const d = raw[i].d
-        if (d) sample.push({ ts: normalizeStamp(d) })
-      }
-      inferred = inferStepFromSpacing(sample)
+      inferred = inferLoadStep(raw)
       inferredMinutes = stepMinutes(inferred)
     }
     return inferred
   }
 
-  const out: LoadPoint[] = []
+  const out: LoadSlot[] = []
   for (let i = 0; i < raw.length; i++) {
     const point = raw[i]
     if (!point.d) continue
@@ -169,13 +181,12 @@ export function parseLoadCurve(input: unknown): LoadPoint[] {
       throw new Error(`Horodatage de courbe de charge sans heure : ${point.d}`)
     }
     const watts = numeric(point.v)
-    if (watts === null) continue
     const explicitMinutes = point.p ? stepMinutes(point.p, 0) : 0
     const step = explicitMinutes > 0 ? (point.p as string) : getInferred()
     const minutes = explicitMinutes > 0 ? explicitMinutes : inferredMinutes
     out.push({
       ts: normalizeStamp(point.d),
-      watts: toWatts(watts, unite),
+      watts: watts === null ? null : toWatts(watts, unite),
       step,
       stepMinutes: minutes,
       nature: point.n ?? null,
@@ -199,7 +210,7 @@ export function parseMaxPower(input: unknown): MaxPowerPoint[] {
   return out.sort((a, b) => compareDates(a.date, b.date))
 }
 
-export function detectGranularity(points: LoadPoint[]): 'hourly' | 'half-hour' | 'other' | 'none' {
+export function detectGranularity(points: LoadSlot[]): 'hourly' | 'half-hour' | 'other' | 'none' {
   if (points.length === 0) return 'none'
   const counts = new Map<number, number>()
   for (const point of points) {

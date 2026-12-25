@@ -107,6 +107,46 @@ describe('load curve to UTC intervals', () => {
     ])
   })
 
+  it.each([
+    // Positions in the day: the first 02:00 to 03:00 hour comes before the second.
+    [60, 'first 02:00', [1]],
+    [60, 'second 02:00', [2]],
+    [30, 'first 02:00', [3]],
+    [30, 'first 02:30', [4]],
+    [30, 'first 02:00 and 02:30', [3, 4]],
+    [30, 'second 02:00', [5]],
+    [30, 'second 02:30', [6]],
+    [30, 'second 02:00 and 02:30', [5, 6]],
+  ])('in steps of %i min, a null %s moves no other reading', (minutes, _, nulls) => {
+    const { start, points } = day('2026-10-25', minutes)
+    const withNulls = points.map((p, i) => (nulls.includes(i) ? { ...p, v: null } : p))
+    expect(convert(withNulls)).toEqual(
+      points
+        .map((point, i) => ({
+          startUtc: start / 1000 + i * minutes * 60,
+          minutes,
+          wh: (point.v * minutes) / 60,
+        }))
+        .filter((_, i) => !nulls.includes(i)),
+    )
+  })
+
+  it('keeps a reading when a null repeats its stamp', () => {
+    const d = '2026-05-01 01:00:00'
+    expect(
+      convert([
+        { v: 600, d },
+        { v: null, d },
+      ]),
+    ).toEqual(convert([{ v: 600, d }]))
+    expect(
+      convert([
+        { v: null, d },
+        { v: 600, d },
+      ]),
+    ).toEqual(convert([{ v: 600, d }]))
+  })
+
   it('uses payload order to keep the second 02:00 at 01:00Z when the first 02:00 is missing', () => {
     const { start, points } = day('2026-10-25', 30)
     const missingFirst0200 = points.filter((_, i) => i !== 3)

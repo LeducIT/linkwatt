@@ -1,5 +1,5 @@
 import { parisExactUniqueUtc, parisToUtc, parisTransitionEndUtc } from './dates'
-import { energyWh, type LoadPoint } from './parse'
+import { energyWh, type LoadPoint, type LoadSlot } from './parse'
 
 /** Energy used from `startUtc` (Unix seconds) for `minutes`. */
 export type Interval = { startUtc: number; minutes: number; wh: number }
@@ -10,8 +10,11 @@ export type Interval = { startUtc: number; minutes: number; wh: number }
  * payload order decides. When it appears once, exact wall-clock instants are preferred
  * (so a single `03:00` on the autumn change maps to `03:00 CET` rather than shifting
  * back to `03:00 CEST`), and payload neighbor order disambiguates the repeated hour.
+ *
+ * A null reading takes its instant like any other point, so that it keeps the points
+ * around it in place, and is left out of the result.
  */
-export function toIntervals(points: LoadPoint[]): Interval[] {
+export function toIntervals(points: LoadSlot[]): Interval[] {
   const n = points.length
   if (n === 0) return []
 
@@ -32,10 +35,19 @@ export function toIntervals(points: LoadPoint[]): Interval[] {
     }
   }
 
-  const byEnd = new Map<number, LoadPoint>()
+  const byEnd = new Map<number, LoadSlot>()
   const assignedAt = new Float64Array(n)
   assignedAt.fill(Number.NaN)
-  const ambiguous: { point: LoadPoint; index: number; ends: number[] }[] = []
+  const ambiguous: { point: LoadSlot; index: number; ends: number[] }[] = []
+  /** A later point replaces an earlier one at the same instant, unless it has no reading. */
+  const assign = (end: number, index: number) => {
+    const point = points[index]
+    const current = byEnd.get(end)
+    if (point.watts !== null || current === undefined || current.watts === null) {
+      byEnd.set(end, point)
+    }
+    assignedAt[index] = end
+  }
 
   // First resolve stamps that appeared multiple times (e.g. repeated autumn hour).
   for (const [stamp, indices] of duplicates) {
@@ -48,18 +60,15 @@ export function toIntervals(points: LoadPoint[]): Interval[] {
 
     if (candidates.length > 1) {
       for (let i = 0; i < candidates.length && i < indices.length; i++) {
-        const idx = indices[i]
-        byEnd.set(candidates[i], points[idx])
-        assignedAt[idx] = candidates[i]
+        assign(candidates[i], indices[i])
       }
       continue
     }
 
-    const latestIdx = indices[indices.length - 1]
+    const latestIdx = indices.findLast((i) => points[i].watts !== null) ?? indices[indices.length - 1]
     const ends = exact.length > 0 ? exact : transitionEnd !== null ? [transitionEnd] : []
     if (ends.length === 1) {
-      byEnd.set(ends[0], points[latestIdx])
-      assignedAt[latestIdx] = ends[0]
+      assign(ends[0], latestIdx)
     } else if (ends.length > 1) {
       ambiguous.push({ point: points[latestIdx], index: latestIdx, ends })
     }
@@ -71,8 +80,7 @@ export function toIntervals(points: LoadPoint[]): Interval[] {
     if (duplicates.has(point.ts)) continue
     const unique = parisExactUniqueUtc(point.ts)
     if (unique !== -1) {
-      byEnd.set(unique, point)
-      assignedAt[i] = unique
+      assign(unique, i)
       continue
     }
     const exact = parisToUtc(point.ts)
@@ -81,8 +89,7 @@ export function toIntervals(points: LoadPoint[]): Interval[] {
     } else if (exact.length === 0) {
       const transitionEnd = parisTransitionEndUtc(point.ts)
       if (transitionEnd !== null) {
-        byEnd.set(transitionEnd, point)
-        assignedAt[i] = transitionEnd
+        assign(transitionEnd, i)
       }
     }
   }
@@ -112,24 +119,23 @@ export function toIntervals(points: LoadPoint[]): Interval[] {
       chosen = ends.find((candidate) => !byEnd.has(candidate))
     }
     if (chosen !== undefined) {
-      byEnd.set(chosen, point)
-      assignedAt[index] = chosen
+      assign(chosen, index)
     }
   }
 
-  const intervals: Interval[] = new Array(byEnd.size)
-  let k = 0
+  const intervals: Interval[] = []
   let sorted = true
   let prevStart = -Infinity
   for (const [end, point] of byEnd) {
+    if (point.watts === null) continue
     const startUtc = end / 1000 - point.stepMinutes * 60
     if (startUtc < prevStart) sorted = false
     prevStart = startUtc
-    intervals[k++] = {
+    intervals.push({
       startUtc,
       minutes: point.stepMinutes,
-      wh: energyWh(point),
-    }
+      wh: energyWh(point as LoadPoint),
+    })
   }
   if (!sorted) intervals.sort((a, b) => a.startUtc - b.startUtc)
   return intervals

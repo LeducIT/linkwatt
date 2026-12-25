@@ -274,6 +274,38 @@ describe('dataset isolation and storage', () => {
     expect(await rows('SELECT * FROM day')).toEqual([])
   })
 
+  it('takes a full 7-day half-hourly Conso API call, larger than a bundle', async () => {
+    const points = Array.from({ length: 7 * 48 }, (_, i) => ({
+      v: 500,
+      d: new Date(Date.UTC(2026, 4, 1) + (i + 1) * 1_800_000).toISOString().slice(0, 19),
+      p: 'PT30M',
+    }))
+    expect(points.length).toBeGreaterThan(MAX_BUNDLE_POINTS)
+    const source = consoSource({ ...request, end: '2026-05-08' }, reply(curveMeasure(points)))
+    expect(await ingest(db, source, now)).toEqual({ load_curve: points.length })
+  })
+
+  it('reads chunks of a history without steps as it reads the whole', () => {
+    const points = Array.from({ length: 48 }, (_, i) => ({
+      v: 500,
+      d: new Date(Date.UTC(2026, 4, 1) + (i + 1) * 1_800_000).toISOString().slice(0, 19),
+    }))
+    // The last chunk holds the lone midnight point, which alone would be read as hourly.
+    const chunks = chunkBundle({ load_curve: curveMeasure(points) }, 47)
+    expect(chunks.map((c) => c.load_curve!.grandeur[0].points.length)).toEqual([47, 1])
+    for (const chunk of chunks) {
+      expect(chunk.load_curve!.grandeur[0].points.every((p) => p.p === 'PT30M')).toBe(true)
+    }
+  })
+
+  it('refuses to cut a day in two, which could separate the repeated hour', () => {
+    const points = Array.from({ length: 10 }, (_, i) => ({
+      v: 500,
+      d: new Date(Date.UTC(2026, 4, 1) + (i + 1) * 1_800_000).toISOString().slice(0, 19),
+    }))
+    expect(() => chunkBundle({ load_curve: curveMeasure(points) }, 5)).toThrow(/dépasse/)
+  })
+
   it('imports two years of half-hourly points in bounded, DST-safe, idempotent chunks', async () => {
     const format = new Intl.DateTimeFormat('sv-SE', {
       timeZone: 'Europe/Paris',

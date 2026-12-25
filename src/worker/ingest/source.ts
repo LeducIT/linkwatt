@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { pickGrandeur } from '../../domain/parse'
+import { stepMinutes } from '../../domain/dates'
+import { inferLoadStep, pickGrandeur } from '../../domain/parse'
 import {
   decode,
   meterDatasets,
@@ -12,12 +13,17 @@ import {
 import { fetchConso, type ConsoRequest } from './conso'
 
 /**
- * Maximum points accepted in one bundle ingest call.
- * Keeps parsing, validation and D1 batching well within Cloudflare Workers Free's
- * 10 ms CPU and 50 D1-queries-per-invocation limits. Use `chunkBundle()` to split
- * multi-year histories across bounded, idempotent calls.
+ * Maximum points, all datasets and null readings included, in one bundle request.
+ *
+ * The constraint is the 10 ms of CPU of a Workers Free invocation. On local workerd with
+ * a stubbed D1, the first `ingest()` of an isolate took a median of 7 to 8 ms of process
+ * CPU at 200 half-hourly points (about 4 ms of it to read the body alone), 9.5 ms at 336
+ * and 11 ms at 500. That is not Cloudflare's billed CPU: check it on a real deployment
+ * before a route uses this, since sign-in will add work to the same invocation.
+ *
+ * A longer history is split by `chunkBundle()` outside the Worker.
  */
-export const MAX_BUNDLE_POINTS = 2_000
+export const MAX_BUNDLE_POINTS = 200
 
 export type Bundle = Partial<Record<MeterDataset, MeasurePayload>>
 
@@ -119,6 +125,17 @@ export function bundleSource(
   }
 }
 
+/** Writes the inferred step on points without one: a chunk may be too short to infer it. */
+function withSteps(grandeur: MeasureGrandeur): MeasureGrandeur {
+  const step = inferLoadStep(grandeur.points)
+  return {
+    ...grandeur,
+    points: grandeur.points.map((point) =>
+      stepMinutes(point.p, 0) > 0 ? point : { ...point, p: step },
+    ),
+  }
+}
+
 function sliceGrandeurPoints(
   dataset: MeterDataset,
   grandeur: MeasureGrandeur,
@@ -140,7 +157,11 @@ function sliceGrandeurPoints(
         while (cut > start && points[cut - 1].d?.slice(0, 10) === boundaryDate) {
           cut--
         }
-        if (cut > start) end = cut
+        // Cutting inside a day could separate the two halves of the repeated hour.
+        if (cut === start) {
+          throw new Error(`La journée ${boundaryDate} dépasse ${maxPoints} points`)
+        }
+        end = cut
       }
     }
     slices.push({ ...grandeur, points: points.slice(start, end) })
@@ -150,9 +171,12 @@ function sliceGrandeurPoints(
 }
 
 /**
- * Splits a large multi-year raw bundle into bounded chunks (at most `maxPoints` points
- * each) that can be sent and ingested one invocation at a time while preserving DST
- * day boundaries.
+ * Splits a raw bundle into chunks of one dataset and at most `maxPoints` points, to be
+ * sent and ingested one request at a time. Load-curve days stay whole, so that each
+ * chunk reads the same as it did inside the full history.
+ *
+ * Run this where the history is (command line, browser or home collector), never in the
+ * Worker: it validates the whole history in one go, far beyond the Worker's CPU limit.
  */
 export function chunkBundle(body: unknown, maxPoints = MAX_BUNDLE_POINTS): Bundle[] {
   if (!Number.isInteger(maxPoints) || maxPoints < 1 || maxPoints > MAX_BUNDLE_POINTS) {
@@ -168,7 +192,8 @@ export function chunkBundle(body: unknown, maxPoints = MAX_BUNDLE_POINTS): Bundl
       chunks.push({ [dataset]: payload })
       continue
     }
-    for (const sliced of sliceGrandeurPoints(dataset, selected, maxPoints)) {
+    const complete = dataset === 'load_curve' ? withSteps(selected) : selected
+    for (const sliced of sliceGrandeurPoints(dataset, complete, maxPoints)) {
       chunks.push({ [dataset]: { ...payload, grandeur: [sliced] } })
     }
   }

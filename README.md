@@ -63,15 +63,19 @@ Conso API asks for at most 2 to 3 calls per day and [blocks IP addresses](https:
 | `bundleSource('file', body)` | A file provided by the user                |
 | `bundleSource('push', body)` | A request from a collector running at home |
 
-A bundle holds raw Conso API responses keyed by dataset. A collector can forward them without parsing anything:
+A bundle holds raw Conso API responses keyed by dataset:
 
 ```json
 { "daily": { "grandeur": [] }, "load_curve": { "grandeur": [] }, "max_power": { "grandeur": [] } }
 ```
 
+One `file` or `push` request holds at most 200 points (`MAX_BUNDLE_POINTS`), all datasets and null readings included, to fit the 10 ms of CPU of a Workers Free request. That is 4 days of half-hourly load curve, so even one 7-day Conso API response (up to 338 points) is too large. A longer history is split by `chunkBundle()` before it is sent. It runs where the history is (command line, browser or home collector), never in the Worker. The limit rests on local measurements and still has to be confirmed on a deployed Worker.
+
 No route calls `ingest` yet, because sign-in does not exist yet.
 
 ## Database
+
+One instance holds one meter. No table has a meter key and `ingest` receives no meter identity, so importing a second meter's data silently replaces the first meter's rows for the same dates. The routes that accept data will have to check which meter it comes from.
 
 | Table                                       | Content                                                                     |
 | ------------------------------------------- | --------------------------------------------------------------------------- |
