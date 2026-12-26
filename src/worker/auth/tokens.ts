@@ -189,9 +189,24 @@ export async function verifyBearerToken(
   return { record: toRecord(matched), shouldTouchLastUsed }
 }
 
-export async function touchTokenLastUsed(db: D1Database, id: string, now = new Date()): Promise<void> {
-  await db
-    .prepare('UPDATE api_token SET last_used_at = ?1 WHERE id = ?2 AND revoked_at IS NULL')
-    .bind(now.toISOString(), id)
+export async function touchTokenLastUsed(
+  db: D1Database,
+  id: string,
+  now = new Date(),
+): Promise<boolean> {
+  const nowIso = now.toISOString()
+  const cutoffIso = new Date(now.getTime() - LAST_USED_UPDATE_INTERVAL_MS).toISOString()
+  // Atomic throttle + monotonicity guard: since cutoffIso < nowIso, a concurrent or
+  // delayed update can neither bypass the 60 s window nor regress last_used_at.
+  const result = await db
+    .prepare(
+      `UPDATE api_token
+       SET last_used_at = ?1
+       WHERE id = ?2
+         AND revoked_at IS NULL
+         AND (last_used_at IS NULL OR last_used_at <= ?3)`,
+    )
+    .bind(nowIso, id, cutoffIso)
     .run()
+  return (result.meta.changes ?? 0) > 0
 }

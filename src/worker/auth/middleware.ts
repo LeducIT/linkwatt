@@ -29,6 +29,7 @@ export type AppEnv = {
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 const BEARER_HEADER_RE = /^Bearer\s+(\S+)$/i
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 /**
  * Local-only authentication bypass.
@@ -44,6 +45,45 @@ export function isDevBypassAllowed(env: Bindings, requestUrl: string): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * CSRF guard for state-changing requests authenticated via Cloudflare Access (or dev bypass).
+ * Rejects cross-origin/cross-site Fetch Metadata, Origin, or Referer headers, and requires
+ * cookie-bearing browser writes to carry an explicit same-origin signal.
+ */
+function hasAllowedBrowserWriteOrigin(request: Request): boolean {
+  const secFetchSite = request.headers.get('sec-fetch-site')?.trim().toLowerCase()
+  if (secFetchSite !== undefined && secFetchSite !== 'same-origin') {
+    return false
+  }
+
+  let expectedOrigin: string
+  try {
+    expectedOrigin = new URL(request.url).origin
+  } catch {
+    return false
+  }
+
+  const origin = request.headers.get('origin')?.trim()
+  if (origin !== undefined && origin !== expectedOrigin) {
+    return false
+  }
+
+  const referer = request.headers.get('referer')?.trim()
+  if (referer !== undefined && referer !== '') {
+    try {
+      if (new URL(referer).origin !== expectedOrigin) return false
+    } catch {
+      return false
+    }
+  }
+
+  if (request.headers.has('cookie') && secFetchSite === undefined && origin === undefined) {
+    return false
+  }
+
+  return true
 }
 
 function unauthorized(c: Context<AppEnv>) {
@@ -72,12 +112,19 @@ export const authMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
     return
   }
 
+  const accessConfig = parseAccessConfig(c.env)
+  const devBypass = !accessConfig && isDevBypassAllowed(c.env, c.req.url)
+  if (!accessConfig && !devBypass) {
+    return unauthorized(c)
+  }
+
   const authHeader = c.req.header('authorization')
   if (authHeader !== undefined) {
     const match = BEARER_HEADER_RE.exec(authHeader.trim())
     if (!match) return unauthorized(c)
 
-    const verified = await verifyBearerToken(c.env.DB, match[1])
+    const now = new Date()
+    const verified = await verifyBearerToken(c.env.DB, match[1], now)
     if (!verified) return unauthorized(c)
 
     if (policy.kind === 'access') {
@@ -88,7 +135,7 @@ export const authMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
     }
 
     if (verified.shouldTouchLastUsed) {
-      runInBackground(c, touchTokenLastUsed(c.env.DB, verified.record.id))
+      runInBackground(c, touchTokenLastUsed(c.env.DB, verified.record.id, now))
     }
 
     c.set('auth', { kind: 'token', token: verified.record })
@@ -96,7 +143,7 @@ export const authMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
     return
   }
 
-  const accessConfig = parseAccessConfig(c.env)
+  let principal: AccessPrincipal
   if (accessConfig) {
     const jwt = extractAccessJwt(c.req.raw.headers)
     if (!jwt) return unauthorized(c)
@@ -104,21 +151,20 @@ export const authMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
     const result = await verifyAccessJwt(jwt, accessConfig)
     if (!result.ok) return unauthorized(c)
 
-    c.set('auth', result.principal)
-    await next()
-    return
-  }
-
-  if (isDevBypassAllowed(c.env, c.req.url)) {
-    c.set('auth', {
+    principal = result.principal
+  } else {
+    principal = {
       kind: 'access',
       email: 'dev@localhost',
       sub: 'dev-bypass',
       devBypass: true,
-    })
-    await next()
-    return
+    }
   }
 
-  return unauthorized(c)
+  if (!SAFE_METHODS.has(c.req.method.toUpperCase()) && !hasAllowedBrowserWriteOrigin(c.req.raw)) {
+    return c.json({ error: 'Requête cross-origin refusée' }, 403)
+  }
+
+  c.set('auth', principal)
+  await next()
 }

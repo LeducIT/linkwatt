@@ -77,11 +77,14 @@ export function parseAccessConfig(env: {
 
 /**
  * Extracts the Cloudflare Access JWT from `Cf-Access-Jwt-Assertion` header,
- * falling back to the `CF_Authorization` cookie only when the header is absent/empty.
+ * falling back to the `CF_Authorization` cookie only when the header is absent.
  */
 export function extractAccessJwt(headers: Headers): string | null {
-  const headerToken = headers.get('cf-access-jwt-assertion')?.trim()
-  if (headerToken) return headerToken
+  const rawHeader = headers.get('cf-access-jwt-assertion')
+  if (rawHeader !== null) {
+    const headerToken = rawHeader.trim()
+    return headerToken.length > 0 ? headerToken : null
+  }
 
   const cookieHeader = headers.get('cookie')
   if (!cookieHeader) return null

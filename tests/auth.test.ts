@@ -1,12 +1,19 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   clearJwksCache,
+  extractAccessJwt,
   JWKS_FAILURE_COOLDOWN_MS,
   JWKS_REFRESH_COOLDOWN_MS,
   parseAccessConfig,
   verifyAccessJwt,
 } from '../src/worker/auth/access'
-import { hashApiToken, TOKEN_FORMAT_RE } from '../src/worker/auth/tokens'
+import {
+  createApiToken,
+  hashApiToken,
+  LAST_USED_UPDATE_INTERVAL_MS,
+  TOKEN_FORMAT_RE,
+  touchTokenLastUsed,
+} from '../src/worker/auth/tokens'
 import { migrate, startWorker } from './worker-env'
 
 const TEAM_DOMAIN = 'example-team.cloudflareaccess.com'
@@ -146,15 +153,30 @@ describe('Cloudflare Access JWT verification', () => {
     expect(res.headers.get('cache-control')).toBe('no-store')
   })
 
-  it('does not fall back to a valid cookie when Cf-Access-Jwt-Assertion header is invalid', async () => {
+  it('does not fall back to a valid cookie when Cf-Access-Jwt-Assertion header is invalid or empty', async () => {
     const validJwt = await signJwt(primaryKey)
-    const res = await call('/api/settings', {
-      headers: {
-        'Cf-Access-Jwt-Assertion': 'not.a.jwt',
-        Cookie: `CF_Authorization=${validJwt}`,
-      },
-    })
-    expect(res.status).toBe(401)
+
+    expect(extractAccessJwt(new Headers({ Cookie: `CF_Authorization=${validJwt}` }))).toBe(validJwt)
+    expect(
+      extractAccessJwt(
+        new Headers({ 'Cf-Access-Jwt-Assertion': '', Cookie: `CF_Authorization=${validJwt}` }),
+      ),
+    ).toBeNull()
+    expect(
+      extractAccessJwt(
+        new Headers({ 'Cf-Access-Jwt-Assertion': '   ', Cookie: `CF_Authorization=${validJwt}` }),
+      ),
+    ).toBeNull()
+
+    for (const headerValue of ['not.a.jwt', '', '   ']) {
+      const res = await call('/api/settings', {
+        headers: {
+          'Cf-Access-Jwt-Assertion': headerValue,
+          Cookie: `CF_Authorization=${validJwt}`,
+        },
+      })
+      expect(res.status).toBe(401)
+    }
   })
 
   it('rejects missing JWT with 401', async () => {
@@ -434,10 +456,50 @@ describe('Fail-closed config and gated local dev bypass', () => {
     })
     try {
       await migrate(worker.db)
+      const { token: readToken } = await createApiToken(worker.db, {
+        name: 'Pre-existing Reader',
+        scope: 'read',
+      })
       const res = await worker.mf.dispatchFetch('http://localhost/api/tokens', {
         headers: { 'Cf-Access-Jwt-Assertion': 'a.b.c' },
       })
       expect(res.status).toBe(401)
+
+      const bearerRes = await worker.mf.dispatchFetch('http://localhost/api/dashboard', {
+        headers: { Authorization: `Bearer ${readToken}` },
+      })
+      expect(bearerRes.status).toBe(401)
+      expect(worker.outbound).toEqual([])
+    } finally {
+      await worker.stop()
+    }
+  })
+
+  it('fails closed with 401 for existing Bearer tokens when Access config is missing', async () => {
+    const worker = await startWorker()
+    try {
+      await migrate(worker.db)
+      const { token: readToken } = await createApiToken(worker.db, {
+        name: 'Existing Reader',
+        scope: 'read',
+      })
+      const { token: pushToken } = await createApiToken(worker.db, {
+        name: 'Existing Pusher',
+        scope: 'push',
+      })
+
+      for (const [method, path, token] of [
+        ['GET', '/api/dashboard', readToken],
+        ['POST', '/mcp', readToken],
+        ['POST', '/api/ingest', pushToken],
+      ] as const) {
+        const res = await worker.mf.dispatchFetch(`http://localhost${path}`, {
+          method,
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        expect(res.status).toBe(401)
+        expect(res.headers.get('cache-control')).toBe('no-store')
+      }
       expect(worker.outbound).toEqual([])
     } finally {
       await worker.stop()
@@ -450,15 +512,42 @@ describe('Fail-closed config and gated local dev bypass', () => {
     })
     try {
       await migrate(devWorker.db)
+      const { token: readToken } = await createApiToken(devWorker.db, {
+        name: 'Local Reader',
+        scope: 'read',
+      })
 
-      // Loopback succeeds.
+      // Loopback succeeds (including Bearer testing locally).
       const loopbackRes = await devWorker.mf.dispatchFetch('http://localhost/api/tokens')
       expect(loopbackRes.status).toBe(200)
       expect(loopbackRes.headers.get('cache-control')).toBe('no-store')
 
-      // Non-loopback hostname is refused even with DEV_AUTH_BYPASS=1.
+      const loopbackBearerRes = await devWorker.mf.dispatchFetch('http://localhost/api/dashboard', {
+        headers: { Authorization: `Bearer ${readToken}` },
+      })
+      expect(loopbackBearerRes.status).toBe(503)
+      await waitForBackground(loopbackBearerRes)
+
+      // Cross-origin writes are still rejected under local dev bypass.
+      const crossOriginDevWrite = await devWorker.mf.dispatchFetch('http://localhost/api/tokens', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://evil.example',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ name: 'Evil Local' }),
+      })
+      expect(crossOriginDevWrite.status).toBe(403)
+
+      // Non-loopback hostname is refused even with DEV_AUTH_BYPASS=1 or a Bearer token.
       const prodHostRes = await devWorker.mf.dispatchFetch('https://linkwatt.example/api/tokens')
       expect(prodHostRes.status).toBe(401)
+
+      const prodHostBearerRes = await devWorker.mf.dispatchFetch(
+        'https://linkwatt.example/api/dashboard',
+        { headers: { Authorization: `Bearer ${readToken}` } },
+      )
+      expect(prodHostBearerRes.status).toBe(401)
     } finally {
       await devWorker.stop()
     }
@@ -811,5 +900,158 @@ describe('API / MCP Bearer tokens CRUD and scope enforcement', () => {
       },
     })
     expect(revokedRead.status).toBe(401)
+  })
+
+  it('requires application/json for token creation and blocks cross-origin browser writes', async () => {
+    const jwt = await signJwt(primaryKey)
+
+    // Non-JSON Content-Type on POST /api/tokens returns 415 without creating a token.
+    for (const contentType of [
+      undefined,
+      'text/plain',
+      'text/plain; charset=utf-8',
+      'application/x-www-form-urlencoded',
+    ]) {
+      const headers: Record<string, string> = { 'Cf-Access-Jwt-Assertion': jwt }
+      if (contentType !== undefined) headers['Content-Type'] = contentType
+      const res = await call('/api/tokens', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ name: 'Text Plain CSRF', scope: 'push' }),
+      })
+      expect(res.status).toBe(415)
+    }
+
+    // Cross-origin / cross-site browser writes are rejected with 403 across write routes.
+    const csrfHeaderSets: Record<string, string>[] = [
+      {
+        'Cf-Access-Jwt-Assertion': jwt,
+        Origin: 'https://evil.example',
+        'Content-Type': 'application/json',
+      },
+      { 'Cf-Access-Jwt-Assertion': jwt, Origin: 'null', 'Content-Type': 'application/json' },
+      {
+        'Cf-Access-Jwt-Assertion': jwt,
+        'Sec-Fetch-Site': 'cross-site',
+        'Content-Type': 'application/json',
+      },
+      {
+        'Cf-Access-Jwt-Assertion': jwt,
+        'Sec-Fetch-Site': 'same-site',
+        'Content-Type': 'application/json',
+      },
+      {
+        'Cf-Access-Jwt-Assertion': jwt,
+        Referer: 'https://evil.example/form',
+        'Content-Type': 'application/json',
+      },
+      { Cookie: `CF_Authorization=${jwt}`, 'Content-Type': 'application/json' },
+      { Cookie: `CF_Authorization=${jwt}`, 'Content-Type': 'text/plain' },
+    ]
+    for (const headers of csrfHeaderSets) {
+      const tokenRes = await call('/api/tokens', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ name: 'Blocked CSRF', scope: 'push' }),
+      })
+      expect(tokenRes.status).toBe(403)
+
+      const syncRes = await call('/api/sync', { method: 'POST', headers })
+      expect(syncRes.status).toBe(403)
+    }
+
+    // Confirm zero tokens were minted by any of the rejected requests.
+    const count = await worker.db.prepare('SELECT count(*) AS n FROM api_token').first<number>('n')
+    expect(count).toBe(0)
+
+    // Same-origin browser writes with Cookie + Origin + Sec-Fetch-Site + JSON charset succeed.
+    const sameOriginCreate = await call('/api/tokens', {
+      method: 'POST',
+      headers: {
+        Cookie: `CF_Authorization=${jwt}`,
+        Origin: 'http://localhost',
+        'Sec-Fetch-Site': 'same-origin',
+        Referer: 'http://localhost/settings',
+        'Content-Type': 'application/json; charset=utf-8',
+      },
+      body: JSON.stringify({ name: 'Browser UI Token', scope: 'read' }),
+    })
+    expect(sameOriginCreate.status).toBe(201)
+    const created = (await sameOriginCreate.json()) as { id: string }
+
+    // Cross-origin DELETE is rejected, while same-origin DELETE succeeds.
+    const crossOriginDelete = await call(`/api/tokens/${created.id}`, {
+      method: 'DELETE',
+      headers: {
+        Cookie: `CF_Authorization=${jwt}`,
+        Origin: 'https://evil.example',
+        'Sec-Fetch-Site': 'cross-site',
+      },
+    })
+    expect(crossOriginDelete.status).toBe(403)
+
+    const sameOriginDelete = await call(`/api/tokens/${created.id}`, {
+      method: 'DELETE',
+      headers: {
+        Cookie: `CF_Authorization=${jwt}`,
+        Origin: 'http://localhost',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+    })
+    expect(sameOriginDelete.status).toBe(200)
+
+    // Safe GET requests remain allowed even with cross-site navigation metadata.
+    const safeGet = await call('/api/tokens', {
+      headers: {
+        Cookie: `CF_Authorization=${jwt}`,
+        'Sec-Fetch-Site': 'cross-site',
+      },
+    })
+    expect(safeGet.status).toBe(200)
+  })
+
+  it('throttles concurrent last_used_at updates atomically and never regresses last_used_at', async () => {
+    const baseMs = Date.parse('2026-12-26T20:00:00.000Z')
+    const { record } = await createApiToken(
+      worker.db,
+      { name: 'Concurrent Reader', scope: 'read' },
+      new Date(baseMs),
+    )
+
+    // Five concurrent updates within the 60 s window only write once.
+    const concurrentResults = await Promise.all(
+      [0, 1_000, 2_000, 5_000, 10_000].map((offset) =>
+        touchTokenLastUsed(worker.db, record.id, new Date(baseMs + offset)),
+      ),
+    )
+    expect(concurrentResults.filter(Boolean)).toHaveLength(1)
+
+    const afterConcurrent = await worker.db
+      .prepare('SELECT last_used_at FROM api_token WHERE id = ?1')
+      .bind(record.id)
+      .first<string>('last_used_at')
+    expect(afterConcurrent).not.toBeNull()
+    const firstTouchMs = Date.parse(afterConcurrent!)
+
+    // A later timestamp beyond the 60 s window advances last_used_at.
+    const t2 = new Date(firstTouchMs + LAST_USED_UPDATE_INTERVAL_MS)
+    expect(await touchTokenLastUsed(worker.db, record.id, new Date(t2.getTime() - 1))).toBe(false)
+    expect(await touchTokenLastUsed(worker.db, record.id, t2)).toBe(true)
+
+    // Out-of-order delayed updates (both slightly earlier and >60 s earlier) never regress it.
+    expect(await touchTokenLastUsed(worker.db, record.id, new Date(t2.getTime() - 5_000))).toBe(false)
+    expect(
+      await touchTokenLastUsed(
+        worker.db,
+        record.id,
+        new Date(t2.getTime() - LAST_USED_UPDATE_INTERVAL_MS * 2),
+      ),
+    ).toBe(false)
+
+    const finalLastUsed = await worker.db
+      .prepare('SELECT last_used_at FROM api_token WHERE id = ?1')
+      .bind(record.id)
+      .first<string>('last_used_at')
+    expect(finalLastUsed).toBe(t2.toISOString())
   })
 })

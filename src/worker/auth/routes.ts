@@ -35,6 +35,12 @@ function parseCreateTokenBody(
   return { ok: true, data: { name: trimmedName, scope: resolvedScope } }
 }
 
+function isJsonContentType(contentType: string | undefined): boolean {
+  if (!contentType) return false
+  const mediaType = contentType.split(';', 1)[0].trim().toLowerCase()
+  return mediaType === 'application/json'
+}
+
 export function registerTokenRoutes(app: Hono<AppEnv>): void {
   app.use('/api/tokens', async (c, next) => {
     if (c.get('auth')?.kind !== 'access') {
@@ -56,6 +62,10 @@ export function registerTokenRoutes(app: Hono<AppEnv>): void {
   })
 
   app.post('/api/tokens', async (c) => {
+    if (!isJsonContentType(c.req.header('content-type'))) {
+      return c.json({ error: 'Type de contenu application/json requis' }, 415)
+    }
+
     let rawBody: unknown
     try {
       rawBody = await c.req.json()
