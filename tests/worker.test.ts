@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { unstable_readConfig } from 'wrangler'
 import { migrate, startWorker } from './worker-env'
@@ -12,15 +13,15 @@ afterAll(() => worker?.stop())
 const call = (path: string, method = 'GET') =>
   worker.mf.dispatchFetch('http://localhost' + path, { method })
 
-it('serves the SPA placeholder on UI routes', async () => {
-  for (const path of ['/', '/dashboard']) {
+it('serves the SPA placeholder on public UI routes', async () => {
+  for (const path of ['/', '/demo', '/demo/overview', '/dashboard']) {
     const response = await call(path)
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toMatch(/text\/html/)
   }
 })
 
-it('answers the health check', async () => {
+it('answers the public health check', async () => {
   const response = await call('/api/health')
   expect(response.status).toBe(200)
   expect(response.headers.get('cache-control')).toBe('no-store')
@@ -28,29 +29,49 @@ it('answers the health check', async () => {
 })
 
 it.each([
+  ['GET', '/api/demo'],
+  ['GET', '/api/demo/'],
+  ['GET', '/api/demo/dashboard'],
+])('keeps public demo placeholder %s %s accessible without auth', async (method, path) => {
+  const response = await call(path, method)
+  expect(response.status).toBe(503)
+  expect(response.headers.get('cache-control')).toBe('no-store')
+  expect(await response.json()).toHaveProperty('error')
+  expect(worker.outbound).toEqual([])
+})
+
+it.each([
   ['GET', '/api'],
   ['POST', '/api'],
   ['GET', '/api/dashboard'],
   ['GET', '/api/settings'],
+  ['PUT', '/api/settings'],
   ['GET', '/api/export.csv'],
+  ['GET', '/api/tokens'],
+  ['POST', '/api/tokens'],
+  ['DELETE', '/api/tokens/some-id'],
   ['GET', '/api/mcp'],
   ['POST', '/api/mcp'],
   ['POST', '/api/login'],
   ['POST', '/api/setup'],
+  ['GET', '/api/sync'],
   ['POST', '/api/sync'],
   ['POST', '/api/ingest'],
+  ['POST', '/api/ingest/push'],
+  ['POST', '/api/demo/dashboard'],
   ['GET', '/mcp'],
   ['POST', '/mcp'],
   ['GET', '/mcp/'],
   ['POST', '/mcp/'],
   ['GET', '/mcp/sse'],
   ['POST', '/mcp/messages'],
-])('keeps %s %s inert', async (method, path) => {
+])('fails closed with 401 on unauthenticated %s %s', async (method, path) => {
   const settings = () => worker.db.prepare('SELECT count(*) AS n FROM settings').first('n')
   const before = await settings()
   const response = await call(path, method)
-  expect(response.status).toBe(503)
+  expect(response.status).toBe(401)
   expect(response.headers.get('cache-control')).toBe('no-store')
+  expect(response.headers.get('www-authenticate')).toContain('Bearer')
   expect(await response.json()).toHaveProperty('error')
   expect(await settings()).toBe(before)
   expect(worker.outbound).toEqual([])
@@ -69,4 +90,16 @@ it('keeps what the Deploy to Cloudflare button and MCP routing rely on', () => {
   ])
   // An empty list removes the v1 cron on deploy. A missing one would leave it running.
   expect(config.triggers.crons).toEqual([])
+
+  const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as {
+    cloudflare?: { bindings?: Record<string, unknown> }
+  }
+  expect(pkg.cloudflare?.bindings).not.toHaveProperty('ACCESS_PASSWORD')
+  expect(pkg.cloudflare?.bindings).toHaveProperty('ACCESS_TEAM_DOMAIN')
+  expect(pkg.cloudflare?.bindings).toHaveProperty('ACCESS_AUD')
+
+  const devVarsExample = readFileSync('.dev.vars.example', 'utf8')
+  expect(devVarsExample).not.toContain('ACCESS_PASSWORD')
+  expect(devVarsExample).toContain('ACCESS_TEAM_DOMAIN=')
+  expect(devVarsExample).toContain('ACCESS_AUD=')
 })

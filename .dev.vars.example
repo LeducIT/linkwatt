@@ -1,4 +1,8 @@
 # The Deploy to Cloudflare button asks for every variable listed here.
-# Not used during the rewrite: the app serves no private data yet.
-# Cloudflare Access will replace it.
-ACCESS_PASSWORD=
+ACCESS_TEAM_DOMAIN=
+ACCESS_AUD=
+
+# Local development only (never set in production): uncomment to bypass
+# Cloudflare Access on loopback requests when ACCESS_TEAM_DOMAIN and
+# ACCESS_AUD are unset.
+# DEV_AUTH_BYPASS=1
