@@ -11,10 +11,21 @@ function coordinate(value: string | undefined, max: number): number | null {
 }
 
 /** Two decimals, about 1 km: enough for a temperature, without giving away an address. */
-export function readLocation(env: Bindings): { lat: string; lon: string } | null {
-  const lat = coordinate(env.WEATHER_LAT, 90)
-  const lon = coordinate(env.WEATHER_LON, 180)
+function rounded(latitude: string | undefined, longitude: string | undefined) {
+  const lat = coordinate(latitude, 90)
+  const lon = coordinate(longitude, 180)
   return lat === null || lon === null ? null : { lat: lat.toFixed(2), lon: lon.toFixed(2) }
+}
+
+/** Coordinates saved on the settings page win over the `WEATHER_LAT` and `WEATHER_LON` secrets. */
+async function readLocation(db: D1Database, env: Bindings) {
+  const { results } = await db
+    .prepare("SELECT key, value FROM settings WHERE key IN ('latitude', 'longitude')")
+    .all<{ key: string; value: string }>()
+  const saved = new Map(results.map((row) => [row.key, row.value]))
+  return (
+    rounded(saved.get('latitude'), saved.get('longitude')) ?? rounded(env.WEATHER_LAT, env.WEATHER_LON)
+  )
 }
 
 const temperatures = z.array(z.number().nullable())
@@ -33,7 +44,7 @@ export function weather(db: D1Database, env: Bindings, now: Date): Enrichment {
     dataset: 'weather',
     service: 'open_meteo',
     plan: async () => {
-      const location = readLocation(env)
+      const location = await readLocation(db, env)
       if (!location) return null
       const { start, endExclusive } = gapWindow(parisToday(now))
       const { results } = await db
