@@ -2,7 +2,7 @@
 
 Self-hostable dashboard for French Linky smart-meter electricity consumption. One Cloudflare Worker and one D1 database, designed for the free tier.
 
-> **Rewrite in progress.** This branch holds the foundation and authentication layer of version 2: toolchain, database schema, ingest layer, Cloudflare Access JWT verification, revocable API tokens and tests. The app still shows a placeholder page, serves no personal data and calls no external service. The dashboard, sync and demo come back in the next pull requests.
+> **Rewrite in progress.** This branch holds the public site, foundation and authentication layer of version 2, including the toolchain, database schema, ingest layer, Cloudflare Access JWT verification, revocable API tokens and tests. The public page at `/` uses fictional data and makes no external requests. The private dashboard, sync and full demo are still in development.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/LeducIT/linkwatt)
 
@@ -34,6 +34,14 @@ GitHub Actions runs these four commands on every pull request. The tests run the
 | `src/worker/ingest/` | Data sources and storage                                                    |
 | `src/ui/`            | React app, built by Vite into `dist/client`                                 |
 | `migrations/`        | D1 schema                                                                   |
+
+## Public site
+
+Wrangler serves the Vite build at `/`. The page starts in French and follows the system color scheme on load. The language and theme buttons switch the current view without storing preferences. The preview uses only invented examples in `src/ui/Preview.tsx`. It reads neither D1 nor the API. The Manrope font is served locally under the [SIL Open Font License](public/manrope-license.txt).
+
+The page is public at the Worker. A hostname-wide Cloudflare Access application can still require sign-in before requests reach it. The Deploy button targets the repository’s default branch, which can differ from this development version.
+
+View the default French page on desktop ([light](docs/screenshots/desktop-light.png), [dark](docs/screenshots/desktop-dark.png)) or mobile ([light](docs/screenshots/mobile-light.png), [dark](docs/screenshots/mobile-dark.png)).
 
 ## Authentication
 

@@ -13,8 +13,19 @@ afterAll(() => worker?.stop())
 const call = (path: string, method = 'GET') =>
   worker.mf.dispatchFetch('http://localhost' + path, { method })
 
-it('serves the SPA placeholder on public UI routes', async () => {
-  for (const path of ['/', '/demo', '/demo/overview', '/dashboard']) {
+it('serves the French public site metadata without authentication or outbound requests', async () => {
+  const response = await call('/')
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-type')).toMatch(/text\/html/)
+  const html = await response.text()
+  expect(html).toContain('<html lang="fr">')
+  expect(html).toContain('name="description"')
+  expect(html).toContain('property="og:image"')
+  expect(worker.outbound).toEqual([])
+})
+
+it('keeps serving the SPA shell on other UI routes', async () => {
+  for (const path of ['/demo', '/demo/overview', '/dashboard']) {
     const response = await call(path)
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toMatch(/text\/html/)

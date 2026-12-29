@@ -52,10 +52,7 @@ export async function startWorker(options?: StartWorkerOptions) {
     // Elsewhere use Miniflare's default temporary storage.
   }
   const assetsDir = mkdtempSync(join(tmpdir(), 'linkwatt-assets-'))
-  writeFileSync(
-    join(assetsDir, 'index.html'),
-    '<!doctype html><html lang="fr"><title>Linkwatt</title></html>',
-  )
+  writeFileSync(join(assetsDir, 'index.html'), readFileSync('index.html'))
 
   const config = unstable_readConfig({ config: 'wrangler.jsonc' })
   const script = await buildWorkerBundle(config.main!)
