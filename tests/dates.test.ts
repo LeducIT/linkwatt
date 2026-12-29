@@ -12,6 +12,10 @@ describe('dates', () => {
   it('adds days across month boundaries', () => {
     expect(addDays('2026-01-31', 1)).toBe('2026-02-01')
     expect(addDays('2026-03-01', -1)).toBe('2026-02-28')
+    expect(addDays('2026-05-09', 1)).toBe('2026-05-10')
+    expect(addDays('2028-02-28', 1)).toBe('2028-02-29')
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01')
+    expect(addDays('2026-05-28', -28)).toBe('2026-04-30')
   })
 
   it('lists an exclusive end range', () => {

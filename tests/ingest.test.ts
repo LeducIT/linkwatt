@@ -207,6 +207,10 @@ describe('dataset isolation and storage', () => {
         covered_minutes: 1440,
         expected_minutes: 1440,
         coverage: 1,
+        early_hc_wh: null,
+        off_peak: null,
+        curve_rev: 0,
+        rollup_rev: 0,
       },
     ])
   })
@@ -222,7 +226,9 @@ describe('dataset isolation and storage', () => {
       }),
     }
     await expect(ingest(db, leaky, now)).rejects.toThrow(/non déclaré/i)
-    expect(await rows('SELECT * FROM day')).toEqual([])
+    expect(await rows('SELECT official_wh, curve_wh FROM day')).toEqual([
+      { official_wh: null, curve_wh: 500 },
+    ])
     expect(await rows('SELECT minutes, wh FROM interval')).toEqual([{ minutes: 30, wh: 500 }])
   })
 
