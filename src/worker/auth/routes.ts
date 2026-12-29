@@ -35,7 +35,7 @@ function parseCreateTokenBody(
   return { ok: true, data: { name: trimmedName, scope: resolvedScope } }
 }
 
-function isJsonContentType(contentType: string | undefined): boolean {
+export function isJsonContentType(contentType: string | undefined): boolean {
   if (!contentType) return false
   const mediaType = contentType.split(';', 1)[0].trim().toLowerCase()
   return mediaType === 'application/json'

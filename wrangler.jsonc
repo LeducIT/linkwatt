@@ -28,9 +28,17 @@
     },
   ],
   "triggers": {
-    // Empty, not missing: this removes the v1 cron, which exceeded the Conso API call limit.
-    "crons": [],
+    // Once a day at 08:05 UTC: 09:05 in Paris in winter, 10:05 in summer. Enedis publishes a day
+    // the next morning, around 08:00 Paris time. More runs would not get more data: the Conso
+    // API budget is counted per day.
+    "crons": ["5 8 * * *"],
   },
+  // Secrets, set with `npx wrangler secret put NAME` and never written here:
+  //   ACCESS_TEAM_DOMAIN, ACCESS_AUD  Cloudflare Access application
+  //   CONSO_API_TOKEN, CONSO_PRM      Conso API token and 14-digit meter number, for the daily sync
+  //   WEATHER_LAT, WEATHER_LON        optional, for daily temperatures
+  // The last four are personal data. A deployment also overwrites the plain variables set in the
+  // Cloudflare dashboard, but keeps secrets.
   "vars": {
     "CONSO_API_BASE": "https://conso.boris.sh",
   },

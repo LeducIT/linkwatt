@@ -6,3 +6,7 @@ node_modules/
 dist/
 .DS_Store
 *.log
+# Personal data of `npm run import`
+.import.env
+linkwatt-history/
+historique_*.csv

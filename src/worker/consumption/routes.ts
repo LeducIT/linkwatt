@@ -5,10 +5,11 @@ import { costIntervals } from '../../domain/cost'
 import { addDays, isValidIsoDate, parisToday } from '../../domain/dates'
 import { forecastMonth, forecastRange } from '../../domain/forecast'
 import { periodKinds, summarize, summaryRange } from '../../domain/periods'
+import { heatingDegreeDays } from '../../domain/weather'
 import type { AppEnv } from '../auth/middleware'
-import { loadHistory, loadIntervals } from './store'
+import { loadHistory, loadIntervals, loadWeather } from './store'
 
-const MAX_ANOMALY_DAYS = 92
+const MAX_RECENT_DAYS = 92
 
 const date = z
   .string()
@@ -21,14 +22,14 @@ const summaryQuery = z.strictObject({
   date,
 })
 const forecastQuery = z.strictObject({})
-const days = `nombre de 1 à ${MAX_ANOMALY_DAYS} attendu`
-const anomaliesQuery = z.strictObject({
+const days = `nombre de 1 à ${MAX_RECENT_DAYS} attendu`
+const recentDaysQuery = z.strictObject({
   date,
   days: z
     .string()
     .regex(/^\d{1,3}$/, days)
     .transform(Number)
-    .refine((value) => value >= 1 && value <= MAX_ANOMALY_DAYS, days)
+    .refine((value) => value >= 1 && value <= MAX_RECENT_DAYS, days)
     .default(30),
 })
 
@@ -73,7 +74,7 @@ export function registerConsumptionRoutes(app: Hono<AppEnv>): void {
   })
 
   app.get('/api/anomalies', async (c) => {
-    const { data, error } = parseQuery(c, anomaliesQuery)
+    const { data, error } = parseQuery(c, recentDaysQuery)
     if (!data) return c.json({ error }, 400)
     const endExclusive = addDays(data.date ?? parisToday(), 1)
     const range = { start: addDays(endExclusive, -data.days), endExclusive }
@@ -82,5 +83,13 @@ export function registerConsumptionRoutes(app: Hono<AppEnv>): void {
       endExclusive,
     })
     return rounded(c, findAnomalies(range, history))
+  })
+
+  app.get('/api/weather', async (c) => {
+    const { data, error } = parseQuery(c, recentDaysQuery)
+    if (!data) return c.json({ error }, 400)
+    const endExclusive = addDays(data.date ?? parisToday(), 1)
+    const rows = await loadWeather(c.env.DB, { start: addDays(endExclusive, -data.days), endExclusive })
+    return rounded(c, { days: rows.map((day) => ({ ...day, hdd: heatingDegreeDays(day) })) })
   })
 }

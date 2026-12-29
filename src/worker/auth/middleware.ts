@@ -9,6 +9,10 @@ export type Bindings = {
   ACCESS_TEAM_DOMAIN?: string
   ACCESS_AUD?: string
   DEV_AUTH_BYPASS?: string
+  CONSO_API_TOKEN?: string
+  CONSO_PRM?: string
+  WEATHER_LAT?: string
+  WEATHER_LON?: string
 }
 
 export type AuthPrincipal =

@@ -31,6 +31,9 @@ export type MeasurePayload = {
   grandeur: MeasureGrandeur[]
 }
 
+/** Told apart from malformed data: the sender has to split its bundle. */
+export class TooManyPointsError extends Error {}
+
 function validatePoints(points: unknown, dataset?: MeterDataset): void {
   if (!Array.isArray(points)) {
     throw new Error('Liste de points invalide')
@@ -93,7 +96,7 @@ export function validateMeasurePayload(
     }
     totalPoints += points.length
     if (maxPoints !== undefined && totalPoints > maxPoints) {
-      throw new Error(`Trop de points dans un seul import (maximum ${maxPoints})`)
+      throw new TooManyPointsError(`Trop de points dans un seul import (maximum ${maxPoints})`)
     }
   }
 

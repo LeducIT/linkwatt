@@ -97,7 +97,7 @@ function write(
 }
 
 /** Keeps the meter number out of the database if an upstream message quotes it. */
-function describe(error: unknown): string {
+export function describe(error: unknown): string {
   const message =
     error instanceof z.ZodError
       ? z.prettifyError(error)

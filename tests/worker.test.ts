@@ -67,6 +67,7 @@ it.each([
   ['POST', '/api/setup'],
   ['GET', '/api/sync'],
   ['POST', '/api/sync'],
+  ['PATCH', '/api/sync/settings'],
   ['POST', '/api/ingest'],
   ['POST', '/api/ingest/push'],
   ['POST', '/api/demo/dashboard'],
@@ -99,8 +100,8 @@ it('keeps what the Deploy to Cloudflare button and MCP routing rely on', () => {
       migrations_dir: 'migrations',
     }),
   ])
-  // An empty list removes the v1 cron on deploy. A missing one would leave it running.
-  expect(config.triggers.crons).toEqual([])
+  // Once a day only: each run may spend the whole Conso API budget.
+  expect(config.triggers.crons).toEqual(['5 8 * * *'])
 
   const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as {
     cloudflare?: { bindings?: Record<string, unknown> }
@@ -113,4 +114,11 @@ it('keeps what the Deploy to Cloudflare button and MCP routing rely on', () => {
   expect(devVarsExample).not.toContain('ACCESS_PASSWORD')
   expect(devVarsExample).toContain('ACCESS_TEAM_DOMAIN=')
   expect(devVarsExample).toContain('ACCESS_AUD=')
+
+  for (const name of ['CONSO_API_TOKEN', 'CONSO_PRM', 'WEATHER_LAT', 'WEATHER_LON']) {
+    expect(pkg.cloudflare?.bindings).toHaveProperty(name)
+    // Listed, and empty: no real value may be committed.
+    expect(devVarsExample).toMatch(new RegExp(`^${name}=$`, 'm'))
+    expect(config.vars).not.toHaveProperty(name)
+  }
 })
