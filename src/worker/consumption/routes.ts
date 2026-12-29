@@ -2,7 +2,7 @@ import type { Context, Hono } from 'hono'
 import * as z from 'zod'
 import { BASELINE_DAYS, findAnomalies } from '../../domain/anomalies'
 import { costIntervals } from '../../domain/cost'
-import { addDays, isValidIsoDate, parisToday } from '../../domain/dates'
+import { addDays, dayBounds, daysBetween, isValidIsoDate, parisToday } from '../../domain/dates'
 import { forecastMonth, forecastRange } from '../../domain/forecast'
 import { periodKinds, summarize, summaryRange } from '../../domain/periods'
 import type { AppEnv } from '../auth/middleware'
@@ -20,6 +20,17 @@ const summaryQuery = z.strictObject({
   period: z.enum(periodKinds, `valeur attendue : ${periodKinds.join(', ')}`).default('month'),
   date,
 })
+const readingsQuery = z
+  .strictObject({
+    from: date.unwrap(),
+    to: date.unwrap(),
+    kind: z.enum(['days', 'intervals']),
+  })
+  .refine(
+    ({ from, to, kind }) => from <= to && daysBetween(from, to) < (kind === 'days' ? 366 : 7),
+    'plage de dates invalide',
+  )
+
 const forecastQuery = z.strictObject({})
 const days = `nombre de 1 à ${MAX_ANOMALY_DAYS} attendu`
 const anomaliesQuery = z.strictObject({
@@ -63,6 +74,33 @@ export function registerConsumptionRoutes(app: Hono<AppEnv>): void {
     if (data.period !== 'day') return rounded(c, summary)
     const intervals = (await loadIntervals(c.env.DB, [anchor])).get(anchor)!
     return rounded(c, { ...summary, intervals: costIntervals(intervals, history.pricing) })
+  })
+
+  // One bounded feed for CSV, the hourly heatmap and the temperature scatter.
+  // Inclusive Paris dates. Never scan intervals for daily data, even on a leap year.
+  app.get('/api/readings', async (c) => {
+    const { data, error } = parseQuery(c, readingsQuery)
+    if (!data) return c.json({ error }, 400)
+    const { from, to, kind } = data
+    const db = c.env.DB
+    const query =
+      kind === 'intervals'
+        ? db
+            .prepare(
+              `SELECT start_utc AS startUtc, minutes, wh FROM interval
+          WHERE start_utc >= ? AND start_utc < ? ORDER BY start_utc`,
+            )
+            .bind(dayBounds(from).start, dayBounds(to).end)
+        : db
+            .prepare(
+              `SELECT d.date, d.total_wh AS wh, w.tmean,
+          (d.official_wh IS NOT NULL OR (d.curve_rev = d.rollup_rev AND
+            d.covered_minutes >= d.expected_minutes AND d.curve_wh IS NOT NULL)) AS whole
+          FROM day d LEFT JOIN weather w ON w.date = d.date
+          WHERE d.date BETWEEN ? AND ? ORDER BY d.date`,
+            )
+            .bind(from, to)
+    return c.json((await query.all()).results)
   })
 
   app.get('/api/forecast', async (c) => {

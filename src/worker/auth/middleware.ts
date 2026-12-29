@@ -4,6 +4,7 @@ import { routePolicy } from './policy'
 import { touchTokenLastUsed, verifyBearerToken, type ApiTokenRecord } from './tokens'
 
 export type Bindings = {
+  ASSETS: Fetcher
   DB: D1Database
   CONSO_API_BASE: string
   ACCESS_TEAM_DOMAIN?: string

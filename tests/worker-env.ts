@@ -57,6 +57,7 @@ export async function startWorker(options?: StartWorkerOptions) {
     '<!doctype html><html lang="fr"><title>Linkwatt</title></html>',
   )
 
+  writeFileSync(join(assetsDir, 'app.html'), readFileSync('app.html'))
   const config = unstable_readConfig({ config: 'wrangler.jsonc' })
   const script = await buildWorkerBundle(config.main!)
   const outbound: string[] = []
@@ -78,6 +79,7 @@ export async function startWorker(options?: StartWorkerOptions) {
         ? {
             assets: {
               directory: assetsDir,
+              binding: config.assets.binding,
               run_worker_first: config.assets.run_worker_first,
               routerConfig: {
                 has_user_worker: true,

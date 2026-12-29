@@ -1,0 +1,77 @@
+import type { ReactNode } from 'react'
+import { createContext, useContext } from 'react'
+import type { Bucket } from '../../domain/tariff'
+import { format } from './data'
+
+export const Language = createContext(false)
+export function useLocale() {
+  const en = useContext(Language)
+  const band: Record<Bucket, string> = {
+    base: 'Base',
+    hp: en ? 'Peak' : 'Heures pleines',
+    hc: en ? 'Off-peak' : 'Heures creuses',
+    blue_hp: en ? 'Blue · Peak' : 'Bleu · HP',
+    blue_hc: en ? 'Blue · Off-peak' : 'Bleu · HC',
+    white_hp: en ? 'White · Peak' : 'Blanc · HP',
+    white_hc: en ? 'White · Off-peak' : 'Blanc · HC',
+    red_hp: en ? 'Red · Peak' : 'Rouge · HP',
+    red_hc: en ? 'Red · Off-peak' : 'Rouge · HC',
+  }
+  return { en, band, ...format(en) }
+}
+
+const paths = {
+  grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  settings:
+    'M4 7h8m4 0h4M4 17h4m4 0h8M16 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M12 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  moon: 'M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z',
+  sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+  globe: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
+  calendar: 'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18',
+  prev: 'm14 6-6 6 6 6',
+  next: 'm10 6 6 6-6 6',
+  bolt: 'M14 2 4 14h7l-1 8 10-12h-7z',
+  euro: 'M19 5a8.6 9 0 1 0 0 14M3 10h12M3 14h10',
+  peak: 'M2 12h5l3-9 4 18 3-9h5',
+  close: 'm6 6 12 12M6 18 18 6',
+  check: 'm5 12 4 4L19 6',
+  idea: 'M9 21h6m-6-4c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9z',
+  trend: 'm3 17 7-7 4 4 7-8m-6 0h6v6',
+  plus: 'M4 12h16M12 4v16',
+}
+export function Icon({ name }: { name: keyof typeof paths }) {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[name]} />
+    </svg>
+  )
+}
+
+export function State({ error, children }: { error?: boolean; children?: ReactNode }) {
+  const { en } = useLocale()
+  return (
+    <div className="state" role={error ? 'alert' : 'status'}>
+      {error ? (
+        <>
+          {en ? 'Unable to load data.' : 'Chargement impossible.'}{' '}
+          <button className="link" onClick={() => location.reload()}>
+            {en ? 'Retry' : 'Réessayer'}
+          </button>
+        </>
+      ) : (
+        (children ?? (en ? 'Loading…' : 'Chargement…'))
+      )}
+    </div>
+  )
+}
