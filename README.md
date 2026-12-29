@@ -2,7 +2,7 @@
 
 Self-hostable dashboard for French Linky smart-meter electricity consumption. One Cloudflare Worker and one D1 database, designed for the free tier.
 
-> **Rewrite in progress.** This branch holds the foundation, authentication and domain layers of version 2: toolchain, database schema, ingest layer, Cloudflare Access JWT verification, revocable API tokens, tariffs, costs, aggregates and tests. It also syncs the meter once a day and accepts pushed data. The app still shows a placeholder page. The dashboard and demo come back in the next pull requests.
+> **Rewrite in progress.** This branch holds the foundation, authentication and domain layers of version 2: toolchain, database schema, ingest layer, Cloudflare Access JWT verification, revocable API tokens, tariffs, costs, aggregates and tests. It also syncs the meter once a day and accepts pushed data. The private dashboard is at `/app` behind Cloudflare Access. The demo comes back in the next pull requests.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/LeducIT/linkwatt)
 
@@ -129,7 +129,9 @@ A tariff version applies from `valid_from` until the next one starts. A price ch
 - **HP/HC**: any number of off-peak ranges, to the minute, that may cross midnight. An interval that straddles the edge of a range is shared in proportion to its minutes.
 - **Tempo**: off-peak from 22:00 to 06:00 for everyone, so `tariff_off_peak` is ignored. The night until 06:00 has the colour of the day before. An unknown colour gives no cost, instead of assuming blue.
 
-No route edits tariffs yet.
+Use `/app/settings` to add or correct a dated tariff, set weather coordinates and check sync status. The Access-only `PATCH /api/settings/dashboard` updates supplied fields only. After a tariff save the page calls `POST /api/settings/dashboard/refresh` in batches until all affected days are current. If interrupted, save the contract again to resume.
+
+The dashboard exports CSV for inclusive Paris dates. `GET /api/readings?kind=days&from=YYYY-MM-DD&to=YYYY-MM-DD` returns up to 366 days with Wh, completeness and mean temperature. Use `kind=intervals` for up to seven days of UTC starts, minutes and Wh. The browser joins longer ranges and keeps repeated autumn hours distinct in CSV. The heatmap adds their energy in one cell. The year view reads daily data only.
 
 ## Database
 

@@ -58,7 +58,7 @@ These routes need Cloudflare Access. `PATCH` changes only the settings that it r
 
 Both are optional, have their own budget of 2 calls per day and never use Conso API. If one fails, the error shows in `GET /api/sync` and the rest of the run goes on.
 
-- **Weather:** [Open-Meteo](https://open-meteo.com/) gives the mean, lowest and highest temperature of the last 14 days. It is free for non-commercial use, under CC BY 4.0: credit it where you show the data. The location is rounded to two decimals, about 1 km, before it is sent. `GET /api/weather` adds heating degree days: 18 °C minus the average of the lowest and highest temperature, or 0 if that is negative.
+- **Weather:** [Open-Meteo](https://open-meteo.com/) gives the mean, lowest and highest temperature of the last 14 days. It is free for non-commercial use, under CC BY 4.0: credit it where you show the data. Coordinates saved in `/app/settings` take priority over `WEATHER_LAT` and `WEATHER_LON`. The location is rounded to two decimals, about 1 km, before it is sent. `GET /api/weather` adds heating degree days: 18 °C minus the average of the lowest and highest temperature, or 0 if that is negative.
 - **Tempo:** [api-couleur-tempo.fr](https://www.api-couleur-tempo.fr/), a free community service without a key, gives the colour of each day. It is only called when a Tempo tariff is stored. History is completed by 60 days per run. RTE publishes the official calendar, but its API needs an account, so it is not used yet.
 
 ## Importing a history

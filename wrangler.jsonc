@@ -15,8 +15,9 @@
   },
   "assets": {
     "directory": "./dist/client",
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api", "/api/*", "/mcp", "/mcp/*"],
+    "run_worker_first": ["/api", "/api/*", "/mcp", "/mcp/*", "/app", "/app/*", "/app.html"],
   },
   "d1_databases": [
     {

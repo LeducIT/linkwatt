@@ -9,6 +9,7 @@ Read-only JSON routes. An AI assistant can use the [MCP server](mcp.md) instead.
 | `GET /api/forecast`  | Access or `read` token | Month to date, and an estimate of the month |
 | `GET /api/anomalies` | Access or `read` token | Unusual days and power warnings             |
 | `GET /api/weather`   | Access or `read` token | Daily temperatures and heating degree days  |
+| `GET /api/readings`  | Access or `read` token | Stored days or intervals of a range         |
 
 The sync routes and the push endpoint are described in [sync.md](sync.md).
 
@@ -22,7 +23,7 @@ curl -H "Authorization: Bearer $LINKWATT_TOKEN" \
 ## Conventions
 
 - Dates are Paris calendar days, `YYYY-MM-DD`. `endExclusive` is the day after the last one.
-- Energy is in Wh, power in W or VA, subscribed power in kVA, amounts in EUR. Numbers have at most 4 decimals.
+- Energy is in Wh, power in W or VA, subscribed power in kVA, amounts in EUR. Numbers have at most 4 decimals, except in `/api/readings`.
 - `null` means unknown, never 0.
 - Answers carry `Cache-Control: no-store`.
 
@@ -113,6 +114,25 @@ The price bands are `base`, `hp` and `hc`, or `blue_hp`, `blue_hc`, `white_hp`, 
 | `wh`        | number         | Energy as measured, not scaled to the daily total |
 | `offPeakWh` | number or null | Off-peak part. Null without off-peak hours        |
 | `eur`       | number or null | Cost. Null without a price                        |
+
+## `GET /api/readings`
+
+Every parameter is required. Returns an array, oldest first, with only the days or intervals that have data. Numbers are not rounded.
+
+| Parameter    | Type                           | Description                                                               |
+| ------------ | ------------------------------ | ------------------------------------------------------------------------- |
+| `kind`       | `days` or `intervals`          | Daily totals, or the load curve                                           |
+| `from`, `to` | date, from 2000-01-01 to today | First and last day, both included. At most 366 days, or 7 for `intervals` |
+
+| `kind`      | Field      | Type           | Description                              |
+| ----------- | ---------- | -------------- | ---------------------------------------- |
+| `days`      | `date`     | date           | Paris date                               |
+| `days`      | `wh`       | number or null | Energy of the day                        |
+| `days`      | `whole`    | 0 or 1         | 1 when `wh` is all the energy of the day |
+| `days`      | `tmean`    | number or null | Mean temperature in °C                   |
+| `intervals` | `startUtc` | integer        | Start, in Unix seconds                   |
+| `intervals` | `minutes`  | integer        | Length                                   |
+| `intervals` | `wh`       | number         | Energy as measured                       |
 
 ## `GET /api/forecast`
 
