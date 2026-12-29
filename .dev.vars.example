@@ -2,6 +2,15 @@
 ACCESS_TEAM_DOMAIN=
 ACCESS_AUD=
 
+# Daily sync. Leave empty locally: a real token would spend the 3 calls per day
+# that Conso API allows for your meter.
+CONSO_API_TOKEN=
+CONSO_PRM=
+
+# Optional: daily temperatures from Open-Meteo.
+WEATHER_LAT=
+WEATHER_LON=
+
 # Local development only (never set in production): uncomment to bypass
 # Cloudflare Access on loopback requests when ACCESS_TEAM_DOMAIN and
 # ACCESS_AUD are unset.
