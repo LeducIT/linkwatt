@@ -4,6 +4,7 @@ import type { Interval } from '../../domain/intervals'
 import type { DateRange, History, PowerRecord } from '../../domain/periods'
 import { rollupDay } from '../../domain/rollup'
 import { offPeakOf, tariffAt, type Bucket, type Tariff, type TempoColor } from '../../domain/tariff'
+import type { DayWeather } from '../../domain/weather'
 
 /** Enough for one bundle of hourly points, or one 7-day Conso API call. About 480 intervals. */
 export const MAX_DAYS_PER_REFRESH = 10
@@ -100,6 +101,14 @@ function tempoColors(rows: unknown[] = []): Pricing['colors'] {
     if (color === 'blue' || color === 'white' || color === 'red') colors.set(date, color)
   }
   return colors
+}
+
+export async function loadWeather(db: D1Database, range: DateRange): Promise<DayWeather[]> {
+  const { results } = await db
+    .prepare('SELECT date, tmean, tmin, tmax FROM weather WHERE date >= ?1 AND date < ?2 ORDER BY date')
+    .bind(range.start, range.endExclusive)
+    .all<DayWeather>()
+  return results
 }
 
 type IntervalRow = { date: string; start_utc: number; minutes: number; wh: number }
