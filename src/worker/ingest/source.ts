@@ -18,12 +18,14 @@ import { fetchConso, type ConsoRequest } from './conso'
  * The constraint is the 10 ms of CPU of a Workers Free invocation. On local workerd with
  * a stubbed D1, the first `ingest()` of an isolate took a median of 7 to 8 ms of process
  * CPU at 200 half-hourly points (about 4 ms of it to read the body alone), 9.5 ms at 336
- * and 11 ms at 500. That is not Cloudflare's billed CPU: check it on a real deployment
- * before a route uses this, since sign-in will add work to the same invocation.
+ * and 11 ms at 500. The day rollup that follows adds 2 to 3 ms for 5 days (Node, cold), so
+ * the limit is 150: three half-hourly days, even of 25 hours. That is not Cloudflare's
+ * billed CPU: check it on a real deployment before a route uses this, since sign-in will
+ * add work to the same invocation.
  *
  * A longer history is split by `chunkBundle()` outside the Worker.
  */
-export const MAX_BUNDLE_POINTS = 200
+export const MAX_BUNDLE_POINTS = 150
 
 export type Bundle = Partial<Record<MeterDataset, MeasurePayload>>
 

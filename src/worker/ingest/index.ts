@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import { minutesInDay } from '../../domain/dates'
+import { minutesInDay, parisClock } from '../../domain/dates'
 import { meterDatasets, type MeterDataset, type Readings } from '../../domain/readings'
+import { refreshDays } from '../consumption/store'
 import type { IngestSource } from './source'
 
 export type IngestResult = Partial<Record<MeterDataset, number>>
@@ -67,6 +68,16 @@ function write(
         intervals,
       ),
     )
+    const dates = new Set(readings.load_curve.map((row) => parisClock(row.startUtc).date))
+    statements.push(
+      ...insertRows(
+        db,
+        `INSERT INTO day (date, expected_minutes, curve_rev)
+         SELECT value ->> 0, value ->> 1, 1 FROM json_each(?1) WHERE true
+         ON CONFLICT (date) DO UPDATE SET curve_rev = curve_rev + 1`,
+        [...dates].map((date) => [date, minutesInDay(date)]),
+      ),
+    )
   }
 
   if (allowed.has('max_power') && readings.max_power?.length) {
@@ -99,6 +110,7 @@ function describe(error: unknown): string {
 /**
  * Reads a source and stores it. Data and job status commit together, so a failed
  * write leaves nothing behind. Reading the same data twice changes nothing.
+ * New intervals mark their days out of date, then the day rollup is refreshed.
  *
  * The database holds a single meter: no table has a meter key and no identity reaches
  * this function, so another meter's rows silently replace these for the same dates.
@@ -144,6 +156,10 @@ export async function ingest(
       )
     }
     await db.batch(statements)
+    if (readings.load_curve?.length) {
+      // The readings are safe by now. Days left out of date are taken by the next refresh.
+      await refreshDays(db).catch((error) => console.error('Agrégats non recalculés', describe(error)))
+    }
     return Object.fromEntries(datasets.map((dataset) => [dataset, readings[dataset]?.length ?? 0]))
   } catch (error) {
     const failed = db.prepare(
