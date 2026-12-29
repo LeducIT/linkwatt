@@ -97,7 +97,7 @@ npx wrangler secret put CONSO_PRM
 
 ## Aggregates API
 
-These routes are read-only and need Cloudflare Access or a `read` token. Energy is in Wh and amounts in EUR. An invalid or unknown parameter answers `400`.
+These routes are read-only and need Cloudflare Access or a `read` token. Energy is in Wh and amounts in EUR. An invalid or unknown parameter answers `400`. See the [full reference](docs/api.md), or connect an AI assistant to the [MCP server](docs/mcp.md).
 
 | Route                                           | Returns                                                                                             |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------- |

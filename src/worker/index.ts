@@ -3,6 +3,7 @@ import { authMiddleware, type AppEnv, type Bindings, type Variables } from './au
 import { registerTokenRoutes } from './auth/routes'
 import { registerConsumptionRoutes } from './consumption/routes'
 import { registerIngestRoutes } from './ingest/routes'
+import { registerMcpRoutes } from './mcp/routes'
 import { runDailySync } from './sync'
 import { registerSyncRoutes } from './sync/routes'
 
@@ -23,6 +24,7 @@ registerTokenRoutes(app)
 registerConsumptionRoutes(app)
 registerIngestRoutes(app)
 registerSyncRoutes(app)
+registerMcpRoutes(app)
 
 // Placeholder for unbuilt demo, API, and MCP routes.
 // Protected routes are gated by `authMiddleware` above (401/403).
