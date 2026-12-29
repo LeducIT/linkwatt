@@ -4,7 +4,6 @@ import { generateDemoSeries } from '../src/domain/demo'
 import { toIntervals } from '../src/domain/intervals'
 import { energyWh, parseLoadCurve } from '../src/domain/parse'
 import { pearson } from '../src/domain/stats'
-import { isOffPeakHour, tempoDayDate } from '../src/domain/tariff'
 
 describe('Paris time', () => {
   it('agrees with Intl on every hour of 2024 to 2030', () => {
@@ -176,24 +175,6 @@ describe('load curve to UTC intervals', () => {
 })
 
 describe('salvaged helpers', () => {
-  it('treats the off-peak window as half-open, across midnight too', () => {
-    expect([0, 7, 8].map((hour) => isOffPeakHour(hour, { startHour: 0, endHour: 8 }))).toEqual([
-      true,
-      true,
-      false,
-    ])
-    expect([23, 5, 6].map((hour) => isOffPeakHour(hour, { startHour: 22, endHour: 6 }))).toEqual([
-      true,
-      true,
-      false,
-    ])
-  })
-
-  it('assigns Tempo colours to the 06:00 day', () => {
-    expect(tempoDayDate('2026-05-01 05:59:00')).toBe('2026-04-30')
-    expect(tempoDayDate('2026-05-01 06:00:00')).toBe('2026-05-01')
-  })
-
   it('correlates series, and refuses flat or short ones', () => {
     expect(pearson([1, 2, 3], [2, 4, 6])).toBeCloseTo(1)
     expect(pearson([1, 2, 3], [3, 2, 1])).toBeCloseTo(-1)

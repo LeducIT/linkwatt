@@ -2,7 +2,7 @@
 
 Self-hostable dashboard for French Linky smart-meter electricity consumption. One Cloudflare Worker and one D1 database, designed for the free tier.
 
-> **Rewrite in progress.** This branch holds the public site, foundation and authentication layer of version 2, including the toolchain, database schema, ingest layer, Cloudflare Access JWT verification, revocable API tokens and tests. The public page at `/` uses fictional data and makes no external requests. The private dashboard, sync and full demo are still in development.
+> **Rewrite in progress.** This branch holds the public site and the foundation, authentication and domain layers of version 2: toolchain, database schema, ingest layer, Cloudflare Access JWT verification, revocable API tokens, tariffs, costs, aggregates and tests. The public page at `/` uses fictional data and makes no external requests. Nothing can be imported yet, so the read-only API answers without data. The private dashboard, sync and full demo come back in the next pull requests.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/LeducIT/linkwatt)
 
@@ -26,18 +26,19 @@ npm run build
 
 GitHub Actions runs these four commands on every pull request. The tests run the Worker on workerd with a real local D1, through Miniflare. They never reach the network.
 
-| Path                 | Content                                                                     |
-| -------------------- | --------------------------------------------------------------------------- |
-| `src/domain/`        | Pure code: Enedis parsing, Paris time, intervals, tariff helpers, demo data |
-| `src/worker/`        | Hono app                                                                    |
-| `src/worker/auth/`   | Cloudflare Access JWT verification, revocable Bearer tokens, route policy   |
-| `src/worker/ingest/` | Data sources and storage                                                    |
-| `src/ui/`            | React app, built by Vite into `dist/client`                                 |
-| `migrations/`        | D1 schema                                                                   |
+| Path                      | Content                                                                     |
+| ------------------------- | --------------------------------------------------------------------------- |
+| `src/domain/`             | Pure code: Enedis parsing, Paris time, tariffs, costs, aggregates, forecast |
+| `src/worker/`             | Hono app                                                                    |
+| `src/worker/auth/`        | Cloudflare Access JWT verification, revocable Bearer tokens, route policy   |
+| `src/worker/ingest/`      | Data sources and storage                                                    |
+| `src/worker/consumption/` | Day rollup, and the read-only API                                           |
+| `src/ui/`                 | React app, built by Vite into `dist/client`                                 |
+| `migrations/`             | D1 schema                                                                   |
 
 ## Public site
 
-Wrangler serves the Vite build at `/`. The page starts in French and follows the system color scheme on load. The language and theme buttons switch the current view without storing preferences. The preview uses only invented examples in `src/ui/Preview.tsx`. It reads neither D1 nor the API. The Manrope font is served locally under the [SIL Open Font License](public/manrope-license.txt).
+Wrangler serves the Vite build at `/`. The page starts in French and follows the system color scheme until the theme button is used. The language and theme buttons switch the current view without storing preferences. The preview uses only invented examples in `src/ui/Preview.tsx`. It reads neither D1 nor the API. The Manrope font is served locally under the [SIL Open Font License](public/manrope-license.txt).
 
 The page is public at the Worker. A hostname-wide Cloudflare Access application can still require sign-in before requests reach it. The Deploy button targets the repository’s default branch, which can differ from this development version.
 
@@ -87,25 +88,62 @@ A bundle holds raw Conso API responses keyed by dataset:
 { "daily": { "grandeur": [] }, "load_curve": { "grandeur": [] }, "max_power": { "grandeur": [] } }
 ```
 
-One `file` or `push` request holds at most 200 points (`MAX_BUNDLE_POINTS`), all datasets and null readings included, to fit the 10 ms of CPU of a Workers Free request. That is 4 days of half-hourly load curve, so even one 7-day Conso API response (up to 338 points) is too large. A longer history is split by `chunkBundle()` before it is sent. It runs where the history is (command line, browser or home collector), never in the Worker. The limit rests on local measurements and still has to be confirmed on a deployed Worker.
+One `file` or `push` request holds at most 150 points (`MAX_BUNDLE_POINTS`), all datasets and null readings included, to fit the 10 ms of CPU of a Workers Free request. That is 3 days of half-hourly load curve, so even one 7-day Conso API response (up to 338 points) is too large. A longer history is split by `chunkBundle()` before it is sent. It runs where the history is (command line, browser or home collector), never in the Worker. The limit rests on local measurements and still has to be confirmed on a deployed Worker.
 
 No route calls `ingest` yet. The routes that accept data come back in a later pull request.
+
+## Aggregates API
+
+These routes are read-only and need Cloudflare Access or a `read` token. Energy is in Wh and amounts in EUR. An invalid or unknown parameter answers `400`.
+
+| Route                                           | Returns                                                                                             |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `GET /api/summary?period=month&date=YYYY-MM-DD` | The `day`, `week` (ISO, from Monday), `month` or `year` that contains `date`, and the one before it |
+| `GET /api/forecast`                             | Month to date, and an estimate of the whole month                                                   |
+| `GET /api/anomalies?date=YYYY-MM-DD&days=30`    | Unusual days and power warnings of the `days` (1 to 92) up to `date`, included                      |
+
+`date` defaults to today in Paris and `period` to `month`. A summary holds the energy and cost by price (`base`, `hp`, `hc`, `blue_hp`...), the prorated subscription, the highest power, the night base load and one entry per day, or per month for a year. A `day` also holds the cost of each interval.
+
+**A cost never leaves known energy out.** Each day uses the total published by Enedis, and falls back to its load curve only when there is none.
+
+| Situation                                               | Result                                                                                  |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| The load curve covers the whole day                     | Its peak and off-peak split is scaled to the daily total                                |
+| It does not, but the daily total is known               | The total is right and the split is an estimate: `splitEstimated` is true               |
+| It does not, and there is no daily total                | `lowerBound` is true: the real amount is higher                                         |
+| No tariff, price or Tempo colour for some of the energy | `energyEur` and `totalEur` are null. `pricedEnergyEur` and `unpricedWh` give the detail |
+
+An estimated split keeps what the curve measured, and shares the rest as if power were steady over the day. `complete` is true when a finished period has all its days and prices. Today only counts once it has data.
+
+The forecast replaces each remaining or incomplete day with the average of the same weekday over the last 28 days, at the tariff of that day. It needs 7 known days. It does not know future Tempo colours, so it assumes the recent mix: energy without a price of its own pays the recent average price of a kWh. An unusual day is one that is more than 3.5 robust standard deviations (median and MAD) away from the 28 days before it. A power warning starts at 90 % of the subscribed power.
+
+## Tariffs
+
+A tariff version applies from `valid_from` until the next one starts. A price change is a new version, and so is a change of subscribed power, since the subscription price depends on it. The subscription is spread over the days of each month.
+
+- **Base**: one price.
+- **HP/HC**: any number of off-peak ranges, to the minute, that may cross midnight. An interval that straddles the edge of a range is shared in proportion to its minutes.
+- **Tempo**: off-peak from 22:00 to 06:00 for everyone, so `tariff_off_peak` is ignored. The night until 06:00 has the colour of the day before. An unknown colour gives no cost, instead of assuming blue.
+
+No route edits tariffs yet.
 
 ## Database
 
 One instance holds one meter. No table has a meter key and `ingest` receives no meter identity, so importing a second meter's data silently replaces the first meter's rows for the same dates. The routes that accept data will have to check which meter it comes from.
 
-| Table                                       | Content                                                                     |
-| ------------------------------------------- | --------------------------------------------------------------------------- |
-| `interval`                                  | Load curve in Wh, keyed on the UTC start of each interval                   |
-| `day`                                       | One row per Paris day: totals, peak and off-peak, cost, base load, coverage |
-| `max_power`, `tempo`, `weather`             | One row per day                                                             |
-| `tariff`, `tariff_price`, `tariff_off_peak` | Dated tariff versions, with any number of off-peak ranges to the minute     |
-| `sync_job`                                  | One row per dataset: status, last success, last error, backfill position    |
-| `api_token`                                 | Revocable SHA-256 hashed Bearer tokens (`read` and `push` scopes)           |
-| `settings`                                  | Key and value pairs                                                         |
+| Table                                       | Content                                                                  |
+| ------------------------------------------- | ------------------------------------------------------------------------ |
+| `interval`                                  | Load curve in Wh, keyed on the UTC start of each interval                |
+| `day`                                       | One row per Paris day: totals, peak and off-peak, base load, coverage    |
+| `max_power`, `tempo`, `weather`             | One row per day                                                          |
+| `tariff`, `tariff_price`, `tariff_off_peak` | Dated tariff versions, with any number of off-peak ranges to the minute  |
+| `sync_job`                                  | One row per dataset: status, last success, last error, backfill position |
+| `api_token`                                 | Revocable SHA-256 hashed Bearer tokens (`read` and `push` scopes)        |
+| `settings`                                  | Key and value pairs                                                      |
 
-Migrations `0002` and `0003` only add tables. An instance that ran version 1 keeps all its rows, and the version 1 Worker still runs on the new schema. The version 1 tables `daily`, `load_point` and `sync_state` are no longer used and will be dropped later. Their rows are not converted.
+`day` holds energy only, so a year reads about 365 rows and never `interval`. Prices and Tempo colours are applied when a view is read, and `cost_eur` stays empty: a corrected price or a late colour needs no rewrite. `ingest` marks the days whose intervals changed, then `refreshDays()` rolls up at most 10 of them. A change of off-peak hours also puts days out of date: until `refreshDays()` has caught up, their split is an estimate.
+
+Migrations `0002` and `0003` only add tables, and `0004` only adds columns to `day`. An instance that ran version 1 keeps all its rows, and the version 1 Worker still runs on the new schema. The version 1 tables `daily`, `load_point` and `sync_state` are no longer used and will be dropped later. Their rows are not converted.
 
 ## Deployment
 

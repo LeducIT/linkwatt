@@ -36,6 +36,9 @@ export function parisToday(at: Date = new Date()): string {
 }
 
 export function addDays(isoDate: string, days: number): string {
+  // Most calls stay in the month. Aggregates walk through hundreds of days, so skip `Date`.
+  const day = parseDigits(isoDate, 8, 2) + days
+  if (day >= 1 && day <= 28) return isoDate.slice(0, 8) + (day < 10 ? '0' + day : day)
   const [y, m, d] = isoDate.split('-').map(Number)
   const utc = Date.UTC(y, m - 1, d + days)
   const dt = new Date(utc)
@@ -75,6 +78,18 @@ export function startOfWeek(isoDate: string): string {
   return addDays(isoDate, -offset)
 }
 
+/** 1 for Monday to 7 for Sunday. */
+export function isoWeekday(isoDate: string): number {
+  return new Date(`${isoDate}T00:00:00Z`).getUTCDay() || 7
+}
+
+/** ISO 8601 week, such as `2026-W53`. A week belongs to the year of its Thursday. */
+export function isoWeek(isoDate: string): string {
+  const thursday = addDays(startOfWeek(isoDate), 3)
+  const week = Math.floor(daysBetween(startOfYear(thursday), thursday) / 7) + 1
+  return `${thursday.slice(0, 4)}-W${String(week).padStart(2, '0')}`
+}
+
 export function startOfMonth(isoDate: string): string {
   return `${isoDate.slice(0, 7)}-01`
 }
@@ -94,8 +109,7 @@ export function addMonths(isoDate: string, months: number): string {
 }
 
 export function daysInMonth(isoDate: string): number {
-  const [y, m] = isoDate.split('-').map(Number)
-  return new Date(Date.UTC(y, m, 0)).getUTCDate()
+  return monthLength(parseDigits(isoDate, 0, 4), parseDigits(isoDate, 5, 2))
 }
 
 /** Parse Enedis local timestamps: `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`. */
@@ -167,6 +181,11 @@ function parseDigits(s: string, start: number, len: number): number {
   return n
 }
 
+function monthLength(year: number, month: number): number {
+  const leap = month === 2 && ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0)
+  return leap ? 29 : MONTH_DAYS[month]
+}
+
 /** Fast calendar check for `YYYY-MM-DD`, without allocating `Date` objects. */
 export function isValidIsoDate(date: string): boolean {
   if (date.length !== 10 || date.charCodeAt(4) !== 45 || date.charCodeAt(7) !== 45) return false
@@ -174,8 +193,7 @@ export function isValidIsoDate(date: string): boolean {
   const m = parseDigits(date, 5, 2)
   const d = parseDigits(date, 8, 2)
   if (y < 0 || m < 1 || m > 12 || d < 1) return false
-  const maxDay = m === 2 && ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 29 : MONTH_DAYS[m]
-  return d <= maxDay
+  return d <= monthLength(y, m)
 }
 
 /** Fast check for Enedis timestamps: `YYYY-MM-DD`, `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD HH:MM:SS` (`T` allowed). */
@@ -303,4 +321,21 @@ export function minutesInDay(isoDate: string): number {
   const [start] = parisToUtc(isoDate)
   const [end] = parisToUtc(addDays(isoDate, 1))
   return (end - start) / 60_000
+}
+
+/** UTC bounds of a Paris calendar day, in Unix seconds, end excluded. */
+export function dayBounds(isoDate: string): { start: number; end: number } {
+  return { start: parisToUtc(isoDate)[0] / 1000, end: parisToUtc(addDays(isoDate, 1))[0] / 1000 }
+}
+
+let lastDay = { number: 0, date: '1970-01-01' }
+
+/** Paris date and minutes since midnight of an instant in Unix seconds. */
+export function parisClock(utcSeconds: number): { date: string; minute: number } {
+  const wall = utcSeconds / 60 + parisOffsetMinutes(utcSeconds * 1000)
+  const number = Math.floor(wall / 1440)
+  if (number !== lastDay.number) {
+    lastDay = { number, date: new Date(number * 86_400_000).toISOString().slice(0, 10) }
+  }
+  return { date: lastDay.date, minute: wall - number * 1440 }
 }
