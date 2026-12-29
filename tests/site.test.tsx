@@ -32,7 +32,7 @@ beforeEach(() => {
   }))
   matching.clear()
   listeners.clear()
-  document.documentElement.removeAttribute('style')
+  delete document.documentElement.dataset.theme
   document.body.innerHTML = '<div id="root"></div>'
 })
 
@@ -95,15 +95,48 @@ describe('header', () => {
     expect(menuOpen()).toBe(false)
   })
 
+  it('closes the menu when the window widens past the collapsed layout', () => {
+    setMedia(COMPACT, true)
+    render()
+    click(find('#menu'))
+    setMedia(COMPACT, false)
+    expect(menuOpen()).toBe(false)
+    setMedia(COMPACT, true)
+    expect(menuOpen()).toBe(false)
+  })
+
+  it('subscribes to each media query once, however often the header renders', () => {
+    const added = vi.fn()
+    const matchMedia = window.matchMedia
+    vi.stubGlobal('matchMedia', (query: string) => {
+      const media = matchMedia(query)
+      return {
+        get matches() {
+          return media.matches
+        },
+        addEventListener: (type: string, listener: () => void) => {
+          added(query)
+          media.addEventListener(type, listener)
+        },
+        removeEventListener: media.removeEventListener,
+      }
+    })
+    setMedia(COMPACT, true)
+    render()
+    click(find('#menu'))
+    click(find('.tools [lang]'))
+    expect(added.mock.calls.flat().sort()).toEqual([COMPACT, DARK].sort())
+  })
+
   it('follows the system color scheme until the theme button is used', () => {
     render()
     const theme = () => find('.tools button:nth-of-type(2)')
-    expect(document.documentElement.style.colorScheme).toBe('')
+    expect(document.documentElement.dataset.theme).toBeUndefined()
     setMedia(DARK, true)
     expect(theme().getAttribute('aria-label')).toBe('Mode clair')
-    expect(document.documentElement.style.colorScheme).toBe('')
+    expect(document.documentElement.dataset.theme).toBeUndefined()
     click(theme())
-    expect(document.documentElement.style.colorScheme).toBe('light')
+    expect(document.documentElement.dataset.theme).toBe('light')
     setMedia(DARK, false)
     setMedia(DARK, true)
     expect(theme().getAttribute('aria-label')).toBe('Mode sombre')

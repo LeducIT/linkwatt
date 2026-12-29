@@ -27,6 +27,12 @@
   background: var(--page);
   scroll-padding-block-start: 2rem;
 }
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
 
 * {
   box-sizing: border-box;

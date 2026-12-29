@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Icon } from './Icon'
 import { Landscape } from './Landscape'
 import { Preview } from './Preview'
@@ -16,14 +16,18 @@ function Brand() {
 }
 
 function useMedia(query: string) {
-  const media = window.matchMedia(query)
-  return useSyncExternalStore(
-    (onChange) => {
-      media.addEventListener('change', onChange)
-      return () => media.removeEventListener('change', onChange)
-    },
-    () => media.matches,
-  )
+  // useSyncExternalStore resubscribes whenever it is handed a new subscribe function.
+  const [subscribe, matches] = useMemo(() => {
+    const media = window.matchMedia(query)
+    return [
+      (onChange: () => void) => {
+        media.addEventListener('change', onChange)
+        return () => media.removeEventListener('change', onChange)
+      },
+      () => media.matches,
+    ] as const
+  }, [query])
+  return useSyncExternalStore(subscribe, matches)
 }
 
 function Header({ en, toggle }: { en: boolean; toggle: () => void }) {
@@ -37,9 +41,12 @@ function Header({ en, toggle }: { en: boolean; toggle: () => void }) {
   const dark = theme ? theme === 'dark' : systemDark
   const themeLabel = en ? (dark ? 'Light mode' : 'Dark mode') : dark ? 'Mode clair' : 'Mode sombre'
   useEffect(() => {
-    // Without an override, the stylesheet keeps following the system color scheme.
-    if (theme) document.documentElement.style.colorScheme = theme
+    // Without an override, the stylesheet keeps following the system color scheme. The override has
+    // to be a selector in styles.css: the build lowers light-dark() and ignores inline color-scheme.
+    if (theme) document.documentElement.dataset.theme = theme
   }, [theme])
+  // The menu only exists in the collapsed layout, so widening the window closes it.
+  if (open && !compact) setOpen(false)
   // Safari does not focus a tapped button, so blur alone cannot dismiss the menu.
   useEffect(() => {
     if (!open) return
