@@ -52,6 +52,9 @@ it.each([
 })
 
 it.each([
+  ['GET', '/app'],
+  ['GET', '/app.html'],
+  ['GET', '/app/settings'],
   ['GET', '/api'],
   ['POST', '/api'],
   ['GET', '/api/dashboard'],
@@ -92,7 +95,15 @@ it.each([
 it('keeps what the Deploy to Cloudflare button and MCP routing rely on', () => {
   const config = unstable_readConfig({ config: 'wrangler.jsonc' })
   expect(config.workers_dev).toBe(true)
-  expect(config.assets?.run_worker_first).toEqual(['/api', '/api/*', '/mcp', '/mcp/*'])
+  expect(config.assets?.run_worker_first).toEqual([
+    '/api',
+    '/api/*',
+    '/mcp',
+    '/mcp/*',
+    '/app',
+    '/app/*',
+    '/app.html',
+  ])
   expect(config.d1_databases).toEqual([
     expect.objectContaining({
       binding: 'DB',

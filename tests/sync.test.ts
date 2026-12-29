@@ -26,6 +26,8 @@ beforeAll(async () => {
   await migrate(db)
   env = {
     DB: db,
+    // The sync never serves a page.
+    ASSETS: {} as Fetcher,
     CONSO_API_BASE: 'https://conso.example',
     CONSO_API_TOKEN: 'fake-token',
     CONSO_PRM: PRM,
@@ -505,6 +507,14 @@ describe('enrichments', () => {
     expect(await job('daily')).toEqual({ status: 'ok', last_error: null })
     expect(await job('weather')).toEqual({ status: 'error', last_error: expect.any(String) })
     expect(await rows('SELECT * FROM weather')).toEqual([])
+  })
+
+  it('prefers the coordinates saved on the settings page to the secrets', async () => {
+    await db.prepare("INSERT INTO settings VALUES ('latitude','45.764'), ('longitude','4.8357')").run()
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json(openMeteo([yesterday])))
+    await runDailySync(located(), now, fetcher)
+    const url = new URL(String(fetcher.mock.calls[0][0]))
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ latitude: '45.76', longitude: '4.84' })
   })
 
   it('makes no weather call without a valid location', async () => {
