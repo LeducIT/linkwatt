@@ -107,7 +107,7 @@ These routes are read-only and need Cloudflare Access or a `read` token. Energy 
 
 An estimated split keeps what the curve measured, and shares the rest as if power were steady over the day. `complete` is true when a finished period has all its days and prices. Today only counts once it has data.
 
-The forecast replaces each remaining or incomplete day with the average of the same weekday over the last 28 days, at the tariff of that day. It needs 7 known days. It does not know future Tempo colours, so it assumes the recent mix. An unusual day is one that is more than 3.5 robust standard deviations (median and MAD) away from the 28 days before it. A power warning starts at 90 % of the subscribed power.
+The forecast replaces each remaining or incomplete day with the average of the same weekday over the last 28 days, at the tariff of that day. It needs 7 known days. It does not know future Tempo colours, so it assumes the recent mix: energy without a price of its own pays the recent average price of a kWh. An unusual day is one that is more than 3.5 robust standard deviations (median and MAD) away from the 28 days before it. A power warning starts at 90 % of the subscribed power.
 
 ## Tariffs
 

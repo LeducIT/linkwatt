@@ -101,6 +101,23 @@ describe('cost of a day', () => {
   })
 
   it.each([
+    ['a tariff', pricing([])],
+    ['a price', pricing([{ ...hphc, prices: { hp: 0.3 } }])],
+    ['a Tempo colour', pricing([tempo], { '2026-05-10': 'blue' })],
+  ])('gives no cost to a day at 0 Wh without %s', (_, context) => {
+    expect(costDay(date, record(date, 0), context)).toMatchObject({
+      wh: 0,
+      unpricedWh: 0,
+      energyEur: null,
+    })
+  })
+
+  it('does not ask for a price that no minute of the day uses', () => {
+    const peakOnly = { ...hphc, prices: { hp: 0.3 }, offPeak: [] }
+    expect(costDay(date, record(date, 0), pricing([peakOnly])).energyEur).toBe(0)
+  })
+
+  it.each([
     ['2026-03-29', 23, 7],
     ['2026-10-25', 25, 9],
   ])('estimates the split of %s over its %i hours', (day, hours, hc) => {

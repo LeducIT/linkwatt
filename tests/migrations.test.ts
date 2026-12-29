@@ -52,7 +52,7 @@ describe('upgrading a v1 database', () => {
     for (const sql of v1Writes) await run(sql)
   })
 
-  it('upgrades a v1+0002 database cleanly to 0003 without losing rows', async () => {
+  it('upgrades a v1+0002 database cleanly to 0004 without losing rows', async () => {
     await migrate(db)
     const fresh = await schema()
     const other = await startWorker()

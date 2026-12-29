@@ -42,7 +42,10 @@ export type DayCost = {
   buckets: BucketTotals
   /** Energy without a price: no tariff yet, a missing price, or an unknown Tempo colour. */
   unpricedWh: number
-  /** Null when some of the energy has no price, rather than a cost that leaves it out. */
+  /**
+   * Null when some of the energy has no price, rather than a cost that leaves it out. A day
+   * without energy also needs its prices: an unknown cost is never 0.
+   */
   energyEur: number | null
   subscriptionEur: number | null
 }
@@ -148,14 +151,17 @@ export function costRecord(
 
   const buckets: BucketTotals = {}
   let unpricedWh = 0
+  let unpricedIdle = false
   let energyEur = 0
   for (let i = 0; i < parts.length; i++) {
-    const { bucket, knownWh } = parts[i]
+    const { bucket, knownWh, minutes } = parts[i]
     // A curve that covers the whole day is scaled to the official total.
     const amount = shares ? shares[i] : (knownWh * wh) / record.curveWh!
     const price = bucket ? tariff!.prices[bucket] : undefined
     if (bucket === null || price === undefined) {
       unpricedWh += amount
+      // With no energy at all, there is no `unpricedWh` to tell that a price is missing.
+      if (wh === 0 && minutes > 0) unpricedIdle = true
       continue
     }
     const eur = (amount / 1000) * price
@@ -175,7 +181,7 @@ export function costRecord(
     wh,
     buckets,
     unpricedWh,
-    energyEur: unpricedWh > 0 ? null : energyEur,
+    energyEur: unpricedWh > 0 || unpricedIdle ? null : energyEur,
     subscriptionEur,
   }
 }

@@ -94,6 +94,63 @@ describe('bill forecast', () => {
     expect(projection!.projectedDays).toBe(21)
     expect(projection!.energyEur).toBeCloseTo(30 * 4)
   })
+
+  // The last four weeks before 29 June: some days at 0 Wh, the others at `wh`.
+  const idleThen = (idleDays: number, wh: number, tariffs = [base]) =>
+    history('2026-06-01', '2026-06-29', (date) => (Number(date.slice(8)) <= idleDays ? 0 : wh), tariffs)
+
+  it.each([
+    ['without any Tempo colour', idleThen(10, 10_000, [tempo])],
+    ['without a tariff', idleThen(27, 5000, [])],
+  ])('has no cost %s, even with days at 0 Wh', (_, data) => {
+    const { projection } = forecastMonth('2026-06-29', data)
+    expect(projection!.totalWh).toBeGreaterThan(0)
+    expect(projection).toMatchObject({ energyEur: null, totalEur: null })
+  })
+
+  it('has no cost for a day of unknown colour when recent days used nothing', () => {
+    const data = idleThen(28, 0, [tempo])
+    const colors = Object.fromEntries([...data.days.keys()].map((date) => [date, 'blue'] as const))
+    const days = new Map(data.days).set('2026-06-29', record('2026-06-29', 20_000))
+    const { projection } = forecastMonth('2026-06-29', {
+      ...data,
+      days,
+      pricing: pricing([tempo], colors),
+    })
+    expect(projection).toMatchObject({ energyEur: null, totalEur: null })
+  })
+
+  it('takes the price of a kWh from the days that have one', () => {
+    // Half of the recent days used nothing: their average energy is half of a priced one.
+    const data = history('2026-05-01', '2026-06-11', () => 24_000, [tempo])
+    const colors: Record<string, 'blue'> = {}
+    const days = new Map(data.days)
+    for (const date of data.days.keys()) {
+      if (date >= '2026-06-01') colors[date] = 'blue'
+      else days.set(date, record(date, 0))
+    }
+    const { projection } = forecastMonth('2026-06-11', {
+      ...data,
+      days,
+      pricing: pricing([tempo], colors),
+    })
+    // Blue, a steady day: 16 h at 0.2 and 8 h at 0.1 per kWh.
+    expect(projection!.energyEur! / projection!.totalWh).toBeCloseTo(0.5 / 3 / 1000)
+  })
+
+  it('prices all of a partial day of unknown colour, above a usual one too', () => {
+    const today = '2026-06-11'
+    const data = history('2026-05-01', today, () => 10_000, [tempo])
+    const colors = Object.fromEntries([...data.days.keys()].map((date) => [date, 'blue'] as const))
+    const partial = record(today, null, curve(today, () => 4000).slice(0, 20))
+    const { projection } = forecastMonth(today, {
+      ...data,
+      days: new Map(data.days).set(today, partial),
+      pricing: pricing([tempo], colors),
+    })
+    expect(projection!.totalWh).toBeCloseTo(29 * 10_000 + 40_000)
+    expect(projection!.energyEur! / projection!.totalWh).toBeCloseTo(0.5 / 3 / 1000)
+  })
 })
 
 describe('unusual days', () => {

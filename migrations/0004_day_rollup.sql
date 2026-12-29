@@ -6,7 +6,7 @@
 
 -- Part of hc_wh used before 06:00. It is billed at the colour of the previous Tempo day.
 ALTER TABLE day ADD COLUMN early_hc_wh REAL CHECK (early_hc_wh >= 0);
--- Off-peak ranges that produced hp_wh and hc_wh, such as '750-870,1350-390'. NULL when
+-- Off-peak ranges that produced hp_wh and hc_wh, such as '0-390,750-870,1350-1440'. NULL when
 -- the tariff has none to apply. A row whose ranges are not the tariff's is out of date.
 ALTER TABLE day ADD COLUMN off_peak TEXT;
 -- Ingest increments curve_rev when it writes intervals of this day. The rollup copies

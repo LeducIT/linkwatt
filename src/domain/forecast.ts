@@ -47,19 +47,33 @@ export function forecastRange(today: string): DateRange {
   }
 }
 
-type Sample = { weekday: number; value: number }
+type Sample = { weekday: number; wh: number }
+type PricedSample = Sample & { eur: number }
 
-/** Mean of the same weekday, or of all days while that weekday is too rare. */
-function expected(samples: Sample[], weekday: number): number | null {
+/** The samples of the same weekday, or all of them while that weekday is too rare. */
+function alike<T extends Sample>(samples: T[], weekday: number): T[] {
   const same = samples.filter((sample) => sample.weekday === weekday)
-  return mean((same.length >= MIN_SAME_WEEKDAY ? same : samples).map((sample) => sample.value))
+  return same.length >= MIN_SAME_WEEKDAY ? same : samples
+}
+
+/**
+ * Price of a Wh over recent days, their energy and cost taken from the same days. Null
+ * when fewer than 7 of them have a price, or none of them used anything.
+ */
+function usualRate(samples: PricedSample[], weekday: number): number | null {
+  if (samples.length < MIN_DAYS) return null
+  let pool = alike(samples, weekday)
+  if (pool.every((sample) => sample.wh === 0)) pool = samples
+  const wh = pool.reduce((sum, sample) => sum + sample.wh, 0)
+  return wh > 0 ? pool.reduce((sum, sample) => sum + sample.eur, 0) / wh : null
 }
 
 /**
  * Month to date, then every day whose energy or price is not fully known replaced by the
  * recent average of its weekday. Recent days are priced again with the tariff of the day
  * they stand for, so that a price change applies from its date. Tempo colours are taken
- * from the recent days, since future ones are unknown.
+ * from the recent days, since future ones are unknown. The cost is null when some energy
+ * cannot be priced that way.
  */
 export function forecastMonth(today: string, history: History): Forecast {
   const month = periodRange('month', today)
@@ -80,17 +94,17 @@ export function forecastMonth(today: string, history: History): Forecast {
   }
   if (recent.length < MIN_DAYS) return result
 
-  const energy = recent.map((record) => ({
+  const energy: Sample[] = recent.map((record) => ({
     weekday: isoWeekday(record.date),
-    value: dayEnergy(record).wh!,
+    wh: dayEnergy(record).wh!,
   }))
-  const costs = new Map<Tariff | null, Sample[]>()
-  const costsWith = (tariff: Tariff | null): Sample[] => {
+  const costs = new Map<Tariff | null, PricedSample[]>()
+  const costsWith = (tariff: Tariff | null): PricedSample[] => {
     let samples = costs.get(tariff)
     if (!samples) {
       samples = recent.flatMap((record) => {
-        const { energyEur } = costRecord(record, tariff, history.pricing.colors)
-        return energyEur === null ? [] : [{ weekday: isoWeekday(record.date), value: energyEur }]
+        const { wh, energyEur } = costRecord(record, tariff, history.pricing.colors)
+        return energyEur === null ? [] : [{ weekday: isoWeekday(record.date), wh: wh!, eur: energyEur }]
       })
       costs.set(tariff, samples)
     }
@@ -110,16 +124,14 @@ export function forecastMonth(today: string, history: History): Forecast {
     if (!whole || dayEur === null) {
       projectedDays++
       const weekday = isoWeekday(date)
-      const usualWh = expected(energy, weekday)!
-      const samples = costsWith(tariff)
-      const usualEur = samples.length >= MIN_DAYS ? expected(samples, weekday) : null
-      if (whole) {
-        // Only the price is unknown: apply the usual price of a kWh.
-        dayEur = usualEur === null || usualWh === 0 ? usualEur : (usualEur * dayWh) / usualWh
-      } else {
-        dayWh = Math.max(dayWh, usualWh)
-        dayEur = usualEur === null ? null : Math.max(dayEur ?? 0, usualEur)
-      }
+      const usualWh = mean(alike(energy, weekday).map((sample) => sample.wh))!
+      if (!whole) dayWh = Math.max(dayWh, usualWh)
+      // A day without a price of its own pays the usual one on all its energy. A partial
+      // day with a price costs that much, and no less than a usual day.
+      const estimatedWh = dayEur === null ? dayWh : usualWh
+      const rate = usualRate(costsWith(tariff), weekday)
+      const estimate = estimatedWh === 0 ? 0 : rate === null ? null : rate * estimatedWh
+      dayEur = estimate === null ? null : Math.max(dayEur ?? 0, estimate)
     }
     projectedWh += dayWh
     energyEur = energyEur === null || dayEur === null ? null : energyEur + dayEur

@@ -197,6 +197,25 @@ describe('aggregates', () => {
   })
 })
 
+it('sums days at 0 Wh without a price to an unknown cost, unless other days have one', () => {
+  const idle = (from: string) =>
+    history('2026-06-01', '2026-07-01', () => 0, [{ ...base, validFrom: from }])
+  expect(summarize('month', '2026-06-01', later, idle('2027-01-01')).cost.energyEur).toBeNull()
+  expect(summarize('month', '2026-06-01', later, idle('2026-06-15')).cost.energyEur).toBe(0)
+})
+
+it.each([
+  // Before 29 February has data, its year is compared up to 28 February included.
+  ['2028-02-29', '2028-02-29', '2027-03-01'],
+  ['2028-02-29', '2028-03-01', '2027-03-01'],
+  ['2028-01-01', '2028-01-01', '2027-01-01'],
+  ['2029-03-01', '2029-03-01', '2028-02-29'],
+])('cuts the previous year of %s elapsed up to %s at %s', (today, endExclusive, cut) => {
+  const year = periodRange('year', today)
+  const previous = previousRange('year', year, { start: year.start, endExclusive })
+  expect(previous.endExclusive).toBe(cut)
+})
+
 describe('a period in progress', () => {
   const today = '2026-06-11'
   const data = history('2026-05-01', today, (date) => (date < '2026-06-01' ? 5000 : 10_000))

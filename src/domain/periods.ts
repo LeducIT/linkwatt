@@ -75,10 +75,13 @@ export function previousRange(kind: PeriodKind, range: DateRange, elapsed: DateR
       ? addDays(range.start, kind === 'day' ? -1 : -7)
       : addMonths(range.start, kind === 'month' ? -1 : -12)
   if (elapsed.endExclusive === range.endExclusive) return { start, endExclusive: range.start }
+  const length = daysBetween(elapsed.start, elapsed.endExclusive)
+  // A year is cut on the calendar, after the last elapsed day rather than on the day that
+  // follows it: a year before 29 February is 28 February, which would then be left out.
   const cut =
-    kind === 'year'
-      ? addMonths(elapsed.endExclusive, -12)
-      : addDays(start, daysBetween(elapsed.start, elapsed.endExclusive))
+    kind === 'year' && length > 0
+      ? addDays(addMonths(addDays(elapsed.endExclusive, -1), -12), 1)
+      : addDays(start, length)
   return { start, endExclusive: cut < range.start ? cut : range.start }
 }
 
@@ -124,6 +127,7 @@ export function sumDays(range: DateRange, days: DayCost[], inProgress: boolean):
   let wholeWh = 0
   let unpricedWh = 0
   let pricedEnergyEur = 0
+  let priced = false
   let subscriptionEur: number | null = days.length > 0 ? 0 : null
 
   for (const day of days) {
@@ -131,6 +135,7 @@ export function sumDays(range: DateRange, days: DayCost[], inProgress: boolean):
     totalWh += day.wh ?? 0
     if (day.status === 'measured' || day.status === 'estimated') wholeWh += day.wh ?? 0
     unpricedWh += day.unpricedWh
+    if (day.energyEur !== null) priced = true
     for (const bucket in day.buckets) {
       const { wh, eur } = day.buckets[bucket as Bucket]!
       const sum = (buckets[bucket as Bucket] ??= { wh: 0, eur: 0 })
@@ -147,7 +152,8 @@ export function sumDays(range: DateRange, days: DayCost[], inProgress: boolean):
   const wholeDays = counts.measured + counts.estimated
   const known = wholeDays + counts.partial > 0
   const lowerBound = counts.partial + counts.missing > 0
-  const energyEur = known && unpricedWh === 0 ? pricedEnergyEur : null
+  // Days without energy nor price add nothing to a sum, but alone they do not make it 0.
+  const energyEur = priced && unpricedWh === 0 ? pricedEnergyEur : null
   return {
     ...range,
     totalWh: known ? totalWh : null,
