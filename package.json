@@ -15,6 +15,7 @@
     "test": "vitest run",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "import": "esbuild scripts/import.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/import.mjs --log-level=warning && node --env-file-if-exists=.import.env dist/import.mjs",
     "deploy": "vite build && npm run db:migrate:remote && wrangler deploy",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote"
@@ -26,6 +27,18 @@
       },
       "ACCESS_AUD": {
         "description": "Application Audience (AUD) tag of the Cloudflare Access application protecting Linkwatt."
+      },
+      "CONSO_API_TOKEN": {
+        "description": "Personal token from https://conso.boris.sh, used for the daily sync (3 calls per day at most). Leave empty to only push or import data."
+      },
+      "CONSO_PRM": {
+        "description": "14-digit number (PRM) of your Linky meter, as shown in your Enedis account. Leave empty to only push or import data."
+      },
+      "WEATHER_LAT": {
+        "description": "Optional latitude of your home in decimal degrees, for daily temperatures from Open-Meteo. Two decimals are enough."
+      },
+      "WEATHER_LON": {
+        "description": "Optional longitude of your home in decimal degrees, for daily temperatures from Open-Meteo. Two decimals are enough."
       }
     }
   },

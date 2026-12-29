@@ -2,7 +2,7 @@
 
 Self-hostable dashboard for French Linky smart-meter electricity consumption. One Cloudflare Worker and one D1 database, designed for the free tier.
 
-> **Rewrite in progress.** This branch holds the foundation, authentication and domain layers of version 2: toolchain, database schema, ingest layer, Cloudflare Access JWT verification, revocable API tokens, tariffs, costs, aggregates and tests. The private dashboard is at `/app` behind Cloudflare Access. Sync and import routes are still to come, so a new instance starts without readings.
+> **Rewrite in progress.** This branch holds the foundation, authentication and domain layers of version 2: toolchain, database schema, ingest layer, Cloudflare Access JWT verification, revocable API tokens, tariffs, costs, aggregates and tests. It also syncs the meter once a day and accepts pushed data. The private dashboard is at `/app` behind Cloudflare Access. The demo comes back in the next pull requests.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/LeducIT/linkwatt)
 
@@ -32,7 +32,9 @@ GitHub Actions runs these four commands on every pull request. The tests run the
 | `src/worker/`             | Hono app                                                                    |
 | `src/worker/auth/`        | Cloudflare Access JWT verification, revocable Bearer tokens, route policy   |
 | `src/worker/ingest/`      | Data sources and storage                                                    |
+| `src/worker/sync/`        | Daily cron: Conso API budget, gaps, weather, Tempo, sync status             |
 | `src/worker/consumption/` | Day rollup, and the read-only API                                           |
+| `scripts/`                | `npm run import`: history import from your own machine                      |
 | `src/ui/`                 | React app, built by Vite into `dist/client`                                 |
 | `migrations/`             | D1 schema                                                                   |
 
@@ -82,7 +84,16 @@ A bundle holds raw Conso API responses keyed by dataset:
 
 One `file` or `push` request holds at most 150 points (`MAX_BUNDLE_POINTS`), all datasets and null readings included, to fit the 10 ms of CPU of a Workers Free request. That is 3 days of half-hourly load curve, so even one 7-day Conso API response (up to 338 points) is too large. A longer history is split by `chunkBundle()` before it is sent. It runs where the history is (command line, browser or home collector), never in the Worker. The limit rests on local measurements and still has to be confirmed on a deployed Worker.
 
-No route calls `ingest` yet. The routes that accept data come back in a later pull request.
+## Daily sync and history
+
+A cron trigger runs every day at 08:05 UTC (09:05 in Paris in winter, 10:05 in summer) and fetches the previous day in 3 Conso API calls, the daily maximum. Nothing else in the Worker calls Conso API, and a ban-like answer stops the calls for at least 7 days. It needs two secrets:
+
+```sh
+npx wrangler secret put CONSO_API_TOKEN
+npx wrangler secret put CONSO_PRM
+```
+
+`GET /api/sync` shows the last success, the missing days, the budget and any ban. `npm run import` brings in older data from your own machine. [docs/sync.md](docs/sync.md) covers the settings, weather, Tempo colours, the history import and the push endpoint.
 
 ## Aggregates API
 
@@ -93,6 +104,7 @@ These routes are read-only and need Cloudflare Access or a `read` token. Energy 
 | `GET /api/summary?period=month&date=YYYY-MM-DD` | The `day`, `week` (ISO, from Monday), `month` or `year` that contains `date`, and the one before it |
 | `GET /api/forecast`                             | Month to date, and an estimate of the whole month                                                   |
 | `GET /api/anomalies?date=YYYY-MM-DD&days=30`    | Unusual days and power warnings of the `days` (1 to 92) up to `date`, included                      |
+| `GET /api/weather?date=YYYY-MM-DD&days=30`      | Daily temperatures and heating degree days, over the same kind of range                             |
 
 `date` defaults to today in Paris and `period` to `month`. A summary holds the energy and cost by price (`base`, `hp`, `hc`, `blue_hp`...), the prorated subscription, the highest power, the night base load and one entry per day, or per month for a year. A `day` also holds the cost of each interval.
 
@@ -123,27 +135,29 @@ The dashboard exports CSV for inclusive Paris dates. `GET /api/readings?kind=day
 
 ## Database
 
-One instance holds one meter. No table has a meter key and `ingest` receives no meter identity, so importing a second meter's data silently replaces the first meter's rows for the same dates. The routes that accept data will have to check which meter it comes from.
+One instance holds one meter. No table has a meter key, so a second meter's data would silently replace the first meter's rows for the same dates. The sync and the push endpoint therefore refuse any meter other than the first one that provided data.
 
-| Table                                       | Content                                                                  |
-| ------------------------------------------- | ------------------------------------------------------------------------ |
-| `interval`                                  | Load curve in Wh, keyed on the UTC start of each interval                |
-| `day`                                       | One row per Paris day: totals, peak and off-peak, base load, coverage    |
-| `max_power`, `tempo`, `weather`             | One row per day                                                          |
-| `tariff`, `tariff_price`, `tariff_off_peak` | Dated tariff versions, with any number of off-peak ranges to the minute  |
-| `sync_job`                                  | One row per dataset: status, last success, last error, backfill position |
-| `api_token`                                 | Revocable SHA-256 hashed Bearer tokens (`read` and `push` scopes)        |
-| `settings`                                  | Key and value pairs                                                      |
+| Table                                       | Content                                                                 |
+| ------------------------------------------- | ----------------------------------------------------------------------- |
+| `interval`                                  | Load curve in Wh, keyed on the UTC start of each interval               |
+| `day`                                       | One row per Paris day: totals, peak and off-peak, base load, coverage   |
+| `max_power`, `tempo`, `weather`             | One row per day                                                         |
+| `tariff`, `tariff_price`, `tariff_off_peak` | Dated tariff versions, with any number of off-peak ranges to the minute |
+| `sync_job`                                  | One row per dataset: status, last success, last error, Conso API ban    |
+| `sync_job_day`                              | Last attempt to fetch each day of each dataset                          |
+| `api_budget`                                | Outgoing calls per service and day                                      |
+| `api_token`                                 | Revocable SHA-256 hashed Bearer tokens (`read` and `push` scopes)       |
+| `settings`                                  | Key and value pairs                                                     |
 
 `day` holds energy only, so a year reads about 365 rows and never `interval`. Prices and Tempo colours are applied when a view is read, and `cost_eur` stays empty: a corrected price or a late colour needs no rewrite. `ingest` marks the days whose intervals changed, then `refreshDays()` rolls up at most 10 of them. A change of off-peak hours also puts days out of date: until `refreshDays()` has caught up, their split is an estimate.
 
-Migrations `0002` and `0003` only add tables, and `0004` only adds columns to `day`. An instance that ran version 1 keeps all its rows, and the version 1 Worker still runs on the new schema. The version 1 tables `daily`, `load_point` and `sync_state` are no longer used and will be dropped later. Their rows are not converted.
+Migrations `0002` and `0003` only add tables, `0004` only adds columns to `day`, and `0005` only adds tables and columns to `sync_job`. An instance that ran version 1 keeps all its rows, and the version 1 Worker still runs on the new schema. The version 1 tables `daily`, `load_point` and `sync_state` are no longer used and will be dropped later. Their rows are not converted.
 
 ## Deployment
 
 `npm run deploy` builds the app, applies pending D1 migrations and deploys the Worker. The Deploy to Cloudflare button runs the same script after creating the D1 database declared in `wrangler.jsonc`. The database id in that file is a placeholder.
 
-Configure `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` for your Cloudflare Access application (the Deploy to Cloudflare button prompts for both). Deploying this version also removes the version 1 cron trigger.
+Configure `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` for your Cloudflare Access application (the Deploy to Cloudflare button prompts for both). The button also asks for the sync secrets, which can stay empty. Deploying this version replaces the version 1 cron trigger.
 
 ### Letting Bearer clients through Access
 

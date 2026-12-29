@@ -772,13 +772,16 @@ describe('API / MCP Bearer tokens CRUD and scope enforcement', () => {
       expect(res.headers.get('cache-control')).toBe('no-store')
     }
 
-    // Valid push token accesses POST /api/ingest/* (503 placeholder).
-    for (const path of ['/api/ingest', '/api/ingest/push']) {
+    // Valid push token accesses POST /api/ingest/*: 503 placeholder, 415 for an empty push.
+    for (const [path, status] of [
+      ['/api/ingest', 503],
+      ['/api/ingest/push', 415],
+    ] as const) {
       const res = await call(path, {
         method: 'POST',
         headers: { Authorization: `Bearer ${pushTok.token}` },
       })
-      expect(res.status).toBe(503)
+      expect(res.status).toBe(status)
       expect(res.headers.get('cache-control')).toBe('no-store')
       await waitForBackground(res)
     }
