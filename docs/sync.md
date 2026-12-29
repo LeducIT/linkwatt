@@ -143,13 +143,13 @@ X-Linkwatt-Meter: <fingerprint>
 | Status       | Meaning                                                                      |
 | ------------ | ---------------------------------------------------------------------------- |
 | `200`        | Stored. `{ "stored": { "daily": 1 } }` gives the number of rows per dataset  |
-| `400`        | Malformed data, or no indication of the meter                                |
+| `400`        | Malformed data or meter, or no indication of the meter                       |
 | `401`, `403` | Missing or revoked token, or a token without the `push` scope                |
 | `409`        | The data comes from another meter                                            |
 | `413`        | More than 150 points (`MAX_BUNDLE_POINTS`) or 64 KiB. Split it and try again |
 | `415`        | Not `application/json`                                                       |
 
-An instance holds a single meter, so each push must say which one it comes from. Conso API responses already do, in `idPrm`. Otherwise send `X-Linkwatt-Meter`, the SHA-256 in hexadecimal of `linkwatt:` followed by the PRM. The first meter to provide data is remembered by this fingerprint, and any other one is refused. A fingerprint is not anonymous, since every PRM can be tried.
+An instance holds a single meter, so each push must say which one it comes from. Conso API responses already do, in `idPrm` (14 digits). Otherwise send `X-Linkwatt-Meter`, the SHA-256 in hexadecimal (64 characters) of `linkwatt:` followed by the PRM. Never put the PRM itself in this header. The first meter to provide data is remembered by this fingerprint, and any other one is refused. A fingerprint is not anonymous, since every PRM can be tried.
 
 To reuse an instance for another meter, empty the tables `day`, `interval`, `max_power` and `sync_job_day`, then delete the `meter_fingerprint` row from `settings`.
 

@@ -144,6 +144,54 @@ describe('POST /api/ingest/push', () => {
   })
 })
 
+describe('the meter of a push, without CONSO_PRM', () => {
+  // Nothing to compare with: whatever is accepted first owns the instance.
+  let open: Awaited<ReturnType<typeof startWorker>>
+  beforeAll(async () => {
+    open = await startWorker({ bindings: { DEV_AUTH_BYPASS: '1' } })
+    await migrate(open.db)
+  }, 60_000)
+  afterAll(() => open?.stop())
+  beforeEach(() => open.db.prepare('DELETE FROM settings').run())
+
+  const send = (body: unknown, meter?: string) =>
+    open.mf.dispatchFetch('http://localhost/api/ingest/push', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(meter === undefined ? {} : { [METER_HEADER]: meter }),
+      },
+      body: JSON.stringify(body),
+    })
+  const claimed = async () =>
+    (await open.db.prepare("SELECT value FROM settings WHERE key = 'meter_fingerprint'").all()).results
+
+  it.each([
+    ['a PRM in clear as the header', daily([day]), PRM],
+    ['an arbitrary header', daily([day]), 'my-meter'],
+    ['a truncated fingerprint', daily([day]), 'a'.repeat(63)],
+    ['a fingerprint that is not hexadecimal', daily([day]), 'g'.repeat(64)],
+    ['a short idPrm', daily([day], { idPrm: '1234' }), undefined],
+    ['an idPrm that is not a number', daily([day], { idPrm: {} }), undefined],
+    ['a null idPrm and no header', daily([day], { idPrm: null }), undefined],
+    ['an empty idPrm and no header', daily([day], { idPrm: '' }), undefined],
+  ])('refuses %s, and claims nothing', async (_, body, meter) => {
+    const response = await send(body, meter)
+    expect(response.status).toBe(400)
+    expect(await response.json()).toHaveProperty('error')
+    expect(await claimed()).toEqual([])
+  })
+
+  it('ignores a null idPrm next to a valid header, in either case', async () => {
+    const fingerprint = await meterFingerprint(PRM)
+    const response = await send(daily([day], { idPrm: null }), fingerprint.toUpperCase())
+    expect(response.status).toBe(200)
+    expect(await claimed()).toEqual([{ value: fingerprint }])
+    // The instance is still usable by the same meter.
+    expect((await send(daily([day], { idPrm: PRM }))).status).toBe(200)
+  })
+})
+
 it('GET /api/weather adds heating degree days', async () => {
   await db.prepare("INSERT INTO weather VALUES ('2026-05-01', 9.5, 5, 13)").run()
   const get = (query: string, token: string) =>

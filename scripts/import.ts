@@ -3,7 +3,7 @@ import { basename, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isValidIsoDate } from '../src/domain/dates'
 import { meterDatasets, type MeterDataset } from '../src/domain/readings'
-import { fetchHistory, pushBundle, readHistoryFile, type PushTarget } from './history'
+import { fetchHistory, pushBundle, pushUrl, readHistoryFile, type PushTarget } from './history'
 
 const HELP = `Importe un historique de consommation. Procédure complète : docs/sync.md
 
@@ -28,6 +28,7 @@ function env(name: string): string {
 }
 
 function target(url: string): PushTarget {
+  pushUrl(url)
   return { url, token: env('LINKWATT_PUSH_TOKEN'), prm: env('CONSO_PRM') }
 }
 

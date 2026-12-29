@@ -50,6 +50,43 @@ describe('reading an export', () => {
     )
   })
 
+  // The repeated autumn hour: 02:00 and 02:30 in summer time, then both in winter time.
+  const autumn = ['01:30', '02:00', '02:30', '02:00', '02:30', '03:00']
+  it.each([
+    ['02:00 summer time', 1],
+    ['02:30 summer time', 2],
+    ['02:00 winter time', 3],
+    ['02:30 winter time', 4],
+  ])('keeps the other instants when %s is missing', (_, missing) => {
+    const kept = autumn
+      .map((time, i) => ({ start: autumn[i - 1] ?? '01:00', time, i }))
+      .filter(({ i }) => i !== missing)
+    const text = csv(
+      ...kept.map(({ start, time, i }) => `2026-10-25T${start};2026-10-25T${time};${i + 1}`),
+    )
+    expect(intervals(text)).toEqual(
+      kept.map(({ i }) => ({
+        startUtc: at('2026-10-24T23:00Z') + i * 1800,
+        minutes: 30,
+        wh: (i + 1) * 500,
+      })),
+    )
+  })
+
+  it.each([
+    ['without offsets', ''],
+    ['with offsets', '+02:00'],
+  ])('puts days in order, %s', (_, zone) => {
+    const text = csv(
+      `2026-05-02T10:00${zone};2026-05-02T10:30${zone};2`,
+      `2026-05-01T10:00${zone};2026-05-01T10:30${zone};1`,
+    )
+    expect(csvToMeasure(text).grandeur[0].points.map((point) => point.d)).toEqual([
+      '2026-05-01 10:30:00',
+      '2026-05-02 10:30:00',
+    ])
+  })
+
   it('keeps the usual step across the spring change', () => {
     const text = csv(
       '2026-03-29T01:00;2026-03-29T01:30;1',
@@ -66,6 +103,9 @@ describe('reading an export', () => {
     ['no reading', 'debut;fin;kW\n'],
     ['an unreadable value', csv('2026-05-01T00:00;2026-05-01T00:30;abc')],
     ['an unreadable date', csv('01/05/2026;02/05/2026;1')],
+    ['a date that does not exist', csv('2026-02-31T00:00+01:00;2026-02-31T00:30+01:00;1')],
+    ['an hour that does not exist', csv('2026-05-01T25:00+02:00;2026-05-01T25:30+02:00;1')],
+    ['an infinite value', csv('2026-05-01T00:00;2026-05-01T00:30;Infinity')],
     ['a missing cell', csv('2026-05-01T00:00;2026-05-01T00:30')],
   ])('refuses a CSV with %s', (_, text) => {
     expect(() => csvToMeasure(text)).toThrow()
@@ -76,6 +116,10 @@ describe('reading an export', () => {
     expect(readHistoryFile('a.json', JSON.stringify(response), PRM)).toEqual({ max_power: response })
     const bundle = { max_power: response }
     expect(readHistoryFile('b.json', JSON.stringify(bundle), PRM)).toEqual(bundle)
+  })
+
+  it.each(['null', '12', '"texte"'])('refuses a JSON file that only holds %s', (text) => {
+    expect(() => readHistoryFile('a.json', text, PRM)).toThrow(/a\.json/)
   })
 
   it('refuses another meter, and a production file', () => {
@@ -221,6 +265,19 @@ describe('downloading from Conso API', () => {
     expect(await run(fetcher, 1)).toMatchObject({ files: { length: 2 }, left: 3 })
     expect(await run(fetcher, 2)).toMatchObject({ files: { length: 3 }, left: 0 })
     expect(fetcher).toHaveBeenCalledTimes(6)
+  })
+
+  it('asks once for a dataset that is named twice', async () => {
+    const fetcher = ok()
+    const result = await run(fetcher, 1, { datasets: ['daily', 'daily'] })
+    expect(result).toMatchObject({ files: { length: 3 }, left: 0 })
+    expect(new Set(fetcher.mock.calls.map(([url]) => String(url))).size).toBe(3)
+  })
+
+  it.each(['2026-01-01', '2025-12-31'])('refuses an end of %s for a later start', async (end) => {
+    const fetcher = ok()
+    await expect(run(fetcher, 1, { start: '2026-01-01', end })).rejects.toThrow(/précéder/)
+    expect(fetcher).not.toHaveBeenCalled()
   })
 
   it('splits the load curve by week', () => {

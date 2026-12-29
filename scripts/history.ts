@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { addDays, parisToday } from '../src/domain/dates'
+import { addDays, compareDates, isValidIsoDate, parisToday } from '../src/domain/dates'
 import { meterFingerprint, METER_HEADER } from '../src/domain/meter'
 import { datasetGrandeurSpecs } from '../src/domain/parse'
 import { meterDatasets, type MeasurePayload, type MeterDataset } from '../src/domain/readings'
@@ -28,15 +28,17 @@ const paris = new Intl.DateTimeFormat('sv-SE', {
 
 /** A CSV stamp as Enedis writes it, in Paris time, with its instant (exact only with an offset). */
 function readStamp(value: string, line: number): { local: string; ms: number; exact: boolean } {
+  const unreadable = () => new Error(`Date illisible à la ligne ${line} : ${value}`)
   const match = STAMP.exec(value)
-  if (!match) throw new Error(`Date illisible à la ligne ${line} : ${value}`)
-  const [, date, time, seconds = '00', offset] = match
-  const local = `${date} ${time}:${seconds}`
-  if (!offset) return { local, ms: Date.parse(`${date}T${time}:${seconds}Z`), exact: false }
+  if (!match) throw unreadable()
+  const [, date, time, seconds = '00', offset = 'Z'] = match
   const zone =
     offset === 'Z' || offset.includes(':') ? offset : `${offset.slice(0, 3)}:${offset.slice(3)}`
   const ms = Date.parse(`${date}T${time}:${seconds}${zone}`)
-  return { local: paris.format(ms), ms, exact: true }
+  // `Date.parse` rolls 31 February over to March.
+  if (!isValidIsoDate(date) || Number.isNaN(ms)) throw unreadable()
+  const exact = match[4] !== undefined
+  return { local: exact ? paris.format(ms) : `${date} ${time}:${seconds}`, ms, exact }
 }
 
 /**
@@ -49,6 +51,7 @@ export function csvToMeasure(text: string): MeasurePayload {
     throw new Error('CSV non reconnu : colonnes attendues debut;fin;kW')
   }
   const rows: CsvRow[] = []
+  let exact = true
   const steps = new Map<number, number>()
   for (let i = 1; i < lines.length; i++) {
     if (lines[i].trim() === '') continue
@@ -60,16 +63,20 @@ export function csvToMeasure(text: string): MeasurePayload {
     const length = start.exact === end.exact ? (end.ms - start.ms) / 60_000 : 0
     const minutes = length > 0 && length <= 60 && 60 % length === 0 ? length : null
     if (minutes) steps.set(minutes, (steps.get(minutes) ?? 0) + 1)
+    exact &&= end.exact
     rows.push({ end: end.local, ms: end.ms, minutes, kw: cells[2] })
   }
   if (rows.length === 0) throw new Error('CSV vide')
-  // Stable: the two halves of the repeated autumn hour keep their order.
-  rows.sort((a, b) => a.ms - b.ms)
+  // Without offsets, `ms` puts 02:00 winter time before 02:30 summer time, and `toIntervals()`
+  // needs the order of the file to tell them apart: only whole days are reordered. Stable sort.
+  const day = (row: CsvRow) => row.end.slice(0, 10)
+  rows.sort(exact ? (a, b) => a.ms - b.ms : (a, b) => compareDates(day(a), day(b)))
   const usual = [...steps].sort((a, b) => b[1] - a[1])[0]?.[0]
   if (!usual) throw new Error('Pas de temps du CSV non reconnu')
   const points = rows.map(({ end, minutes, kw }, i) => {
     const watts = kw === '' || kw === 'null' ? null : Number(kw.replace(',', '.')) * 1000
-    if (Number.isNaN(watts)) throw new Error(`Puissance illisible (mesure ${i + 1}) : ${kw}`)
+    if (watts !== null && !Number.isFinite(watts))
+      throw new Error(`Puissance illisible (mesure ${i + 1}) : ${kw}`)
     return { v: watts, d: end, p: `PT${minutes ?? usual}M` }
   })
   return { grandeur: [{ grandeurMetier: 'CONS', grandeurPhysique: 'PA', unite: 'W', points }] }
@@ -100,6 +107,9 @@ export function readHistoryFile(name: string, text: string, prm: string): Bundle
     return { load_curve: csvToMeasure(text) }
   }
   const body = JSON.parse(text.replace(/^\uFEFF/, '')) as Bundle | MeasurePayload
+  if (typeof body !== 'object' || body === null) {
+    throw new Error(`${name} ne contient pas de réponse Conso API`)
+  }
   const bundle: Bundle =
     'grandeur' in body && Array.isArray(body.grandeur)
       ? { [datasetOf(body as MeasurePayload)]: body }
@@ -117,7 +127,8 @@ export type PushTarget = { url: string; token: string; prm: string }
 const RETRY_DELAYS_MS = [2_000, 10_000, 30_000]
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
 
-function pushUrl(base: string): URL {
+/** Throws on an address that a token must not be sent to. */
+export function pushUrl(base: string): URL {
   const url = new URL('/api/ingest/push', base)
   if (url.protocol !== 'https:' && !LOOPBACK.has(url.hostname)) {
     throw new Error('L’adresse de l’instance doit commencer par https://')
@@ -222,6 +233,8 @@ export async function fetchHistory(
   const { dir, start, datasets, base, token, prm } = options
   const { fetcher = fetch, sleep = wait, log = console.log, now = () => new Date() } = io
   const limit = Math.min(options.maxCalls, CONSO_MAX_DAILY_CALLS)
+  const end = options.end ?? parisToday(now())
+  if (start >= end) throw new Error('La date de début doit précéder la date de fin')
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const statePath = join(dir, 'state.json')
   const state: State = existsSync(statePath)
@@ -231,8 +244,9 @@ export async function fetchHistory(
 
   const existing = readdirSync(dir)
   const keyOf = (range: { dataset: string; start: string }) => `${range.dataset}_${range.start}`
-  const todo = datasets
-    .flatMap((dataset) => planRanges(dataset, start, options.end ?? parisToday(now())))
+  // A dataset named twice would spend two calls on each of its ranges.
+  const todo = [...new Set(datasets)]
+    .flatMap((dataset) => planRanges(dataset, start, end))
     .filter(
       (range) =>
         !existing.some((file) => file.startsWith(`${keyOf(range)}_`) && file.endsWith('.json')) &&

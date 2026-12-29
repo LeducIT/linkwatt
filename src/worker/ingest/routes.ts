@@ -15,14 +15,30 @@ const tooLarge = {
   error: `Lot trop volumineux (maximum ${MAX_BUNDLE_POINTS} points et ${MAX_PUSH_BYTES / 1024} Kio)`,
 }
 
-/** The meters named by a push: its header, and the `idPrm` that Conso API puts in each response. */
-async function metersOf(header: string | undefined, body: unknown): Promise<Set<string>> {
+/**
+ * The meters named by a push: its header, and the `idPrm` that Conso API puts in each response.
+ * Returns the reason when one is malformed: the first meter is stored and owns the instance, so
+ * it must never be an arbitrary string, or a PRM in clear.
+ */
+async function metersOf(
+  header: string | undefined,
+  body: unknown,
+): Promise<{ meters: string[] } | { error: string }> {
   const meters = new Set<string>()
-  if (header?.trim()) meters.add(header.trim().toLowerCase())
-  for (const payload of Object.values(body as Record<string, { idPrm?: unknown }>)) {
-    if (payload.idPrm !== undefined) meters.add(await meterFingerprint(String(payload.idPrm)))
+  const fingerprint = header?.trim().toLowerCase()
+  if (fingerprint) {
+    if (!/^[0-9a-f]{64}$/.test(fingerprint)) {
+      return { error: `En-tête ${METER_HEADER} invalide : empreinte SHA-256 attendue` }
+    }
+    meters.add(fingerprint)
   }
-  return meters
+  for (const payload of Object.values(body as Record<string, { idPrm?: unknown }>)) {
+    const { idPrm } = payload
+    if (idPrm === undefined || idPrm === null || idPrm === '') continue
+    if (!/^\d{14}$/.test(String(idPrm))) return { error: 'idPrm invalide : 14 chiffres attendus' }
+    meters.add(await meterFingerprint(String(idPrm)))
+  }
+  return { meters: [...meters] }
 }
 
 /** `authMiddleware` requires Access or a `push` token for `POST /api/ingest/*`. */
@@ -52,7 +68,9 @@ export function registerIngestRoutes(app: Hono<AppEnv>): void {
         return c.json({ error: describe(error) }, 400)
       }
 
-      const meters = [...(await metersOf(c.req.header(METER_HEADER), body))]
+      const named = await metersOf(c.req.header(METER_HEADER), body)
+      if ('error' in named) return c.json({ error: named.error }, 400)
+      const { meters } = named
       if (meters.length === 0) {
         return c.json({ error: `Compteur non précisé : en-tête ${METER_HEADER} requis` }, 400)
       }
