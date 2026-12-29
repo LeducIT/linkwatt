@@ -60,7 +60,7 @@ export function Preview({ en }: { en: boolean }) {
         <span className="sample">{en ? 'Sample data' : 'Données fictives'}</span>
         <div className="periods" role="group" aria-label={en ? 'Period' : 'Période'}>
           {periods.map((p, i) => (
-            <button key={i} aria-pressed={i === period} onClick={() => setPeriod(i)}>
+            <button type="button" key={i} aria-pressed={i === period} onClick={() => setPeriod(i)}>
               {p}
             </button>
           ))}
@@ -74,6 +74,7 @@ export function Preview({ en }: { en: boolean }) {
             </strong>
             <span className="change">
               <Icon name="down" />
+              <span className="sr-only">{en ? 'Down' : 'En baisse de'} </span>
               {change} %
             </span>
             <span>
@@ -109,7 +110,8 @@ export function Preview({ en }: { en: boolean }) {
               />
             </svg>
             <div className="peak" style={{ left: `${x(peakIndex) / 6}%`, top: `${y(peak) / 1.5}%` }}>
-              <span>
+              {/* Anchored in proportion to its position, the label never leaves the plot. */}
+              <span style={{ transform: `translateX(-${x(peakIndex) / 6}%)` }}>
                 {peakLabel} · {format(peak)} {unit}
               </span>
             </div>

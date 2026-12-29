@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Icon } from './Icon'
 import { Landscape } from './Landscape'
 import { Preview } from './Preview'
@@ -15,59 +15,107 @@ function Brand() {
   )
 }
 
+function useMedia(query: string) {
+  const media = window.matchMedia(query)
+  return useSyncExternalStore(
+    (onChange) => {
+      media.addEventListener('change', onChange)
+      return () => media.removeEventListener('change', onChange)
+    },
+    () => media.matches,
+  )
+}
+
 function Header({ en, toggle }: { en: boolean; toggle: () => void }) {
   const [open, setOpen] = useState(false)
-  const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
+  const header = useRef<HTMLElement>(null)
+  const menu = useRef<HTMLButtonElement>(null)
+  // Same breakpoint as the collapsed menu in styles.css.
+  const compact = useMedia('(max-width: 1000px)')
+  const systemDark = useMedia('(prefers-color-scheme: dark)')
+  const [theme, setTheme] = useState<'light' | 'dark'>()
+  const dark = theme ? theme === 'dark' : systemDark
   const themeLabel = en ? (dark ? 'Light mode' : 'Dark mode') : dark ? 'Mode clair' : 'Mode sombre'
   useEffect(() => {
-    document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
-  }, [dark])
+    // Without an override, the stylesheet keeps following the system color scheme.
+    if (theme) document.documentElement.style.colorScheme = theme
+  }, [theme])
+  // Safari does not focus a tapped button, so blur alone cannot dismiss the menu.
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (!header.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setOpen(false)
+      menu.current?.focus()
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  const nav = (
+    <nav key="nav" id="nav" className={open ? 'open' : ''} onClick={() => setOpen(false)}>
+      <a href="#features">{en ? 'Features' : 'Fonctionnalités'}</a>
+      <a href="#how">{en ? 'How it works' : 'Fonctionnement'}</a>
+      <a href="#install">Installation</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+  )
+  const tools = (
+    <div key="tools" className="tools">
+      <button
+        type="button"
+        onClick={toggle}
+        lang={en ? 'fr' : 'en'}
+        aria-label={en ? 'FR : Français' : 'EN: English'}
+      >
+        <Icon name="globe" /> {en ? 'FR' : 'EN'}
+      </button>
+      <button
+        type="button"
+        aria-label={themeLabel}
+        title={themeLabel}
+        onClick={() => setTheme(dark ? 'light' : 'dark')}
+      >
+        <Icon name={dark ? 'sun' : 'moon'} />
+      </button>
+      <a className="github" href={repo} aria-label="GitHub">
+        <Icon name="github" />
+        <span>GitHub</span>
+      </a>
+      <button
+        ref={menu}
+        type="button"
+        id="menu"
+        aria-expanded={open}
+        aria-controls="nav"
+        aria-label="Menu"
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name={open ? 'close' : 'menu'} />
+      </button>
+    </div>
+  )
+
   return (
     <header
+      ref={header}
       id="top"
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
-      }}
-      onKeyDown={(event) => {
-        if (open && event.key === 'Escape') {
-          setOpen(false)
-          document.getElementById('menu')?.focus()
-        }
+        // A null relatedTarget is a tap Safari did not focus, possibly on one of the menu links.
+        const next = event.relatedTarget
+        if (next && !event.currentTarget.contains(next)) setOpen(false)
       }}
     >
       <Brand />
-      <div className="tools">
-        <button
-          type="button"
-          onClick={toggle}
-          lang={en ? 'fr' : 'en'}
-          aria-label={en ? 'FR — Français' : 'EN — English'}
-        >
-          <Icon name="globe" /> {en ? 'FR' : 'EN'}
-        </button>
-        <button type="button" aria-label={themeLabel} title={themeLabel} onClick={() => setDark(!dark)}>
-          <Icon name={dark ? 'sun' : 'moon'} />
-        </button>
-        <a className="github" href={repo} aria-label="GitHub">
-          <Icon name="github" />
-          <span>GitHub</span>
-        </a>
-        <button
-          id="menu"
-          aria-expanded={open}
-          aria-controls="nav"
-          aria-label="Menu"
-          onClick={() => setOpen(!open)}
-        >
-          <Icon name={open ? 'close' : 'menu'} />
-        </button>
-      </div>
-      <nav id="nav" className={open ? 'open' : ''} onClick={() => setOpen(false)}>
-        <a href="#features">{en ? 'Features' : 'Fonctionnalités'}</a>
-        <a href="#how">{en ? 'How it works' : 'Fonctionnement'}</a>
-        <a href="#install">Installation</a>
-        <a href="#faq">FAQ</a>
-      </nav>
+      {/* DOM order follows the visual order, so that tabbing does too. */}
+      {compact ? [tools, nav] : [nav, tools]}
     </header>
   )
 }
@@ -274,8 +322,8 @@ export function Site() {
   useEffect(() => {
     document.documentElement.lang = en ? 'en' : 'fr'
     document.title = en
-      ? 'Linkwatt — Your self-hosted Linky dashboard'
-      : 'Linkwatt — Votre tableau de bord Linky auto-hébergé'
+      ? 'Linkwatt: your self-hosted Linky dashboard'
+      : 'Linkwatt : votre tableau de bord Linky auto-hébergé'
   }, [en])
   return (
     <>
@@ -306,7 +354,7 @@ export function Site() {
               </a>
               <a className="button" href="#preview">
                 <Icon name="play" />
-                {en ? 'See preview' : 'Voir la démo'}
+                {en ? 'See preview' : 'Voir l’aperçu'}
               </a>
             </div>
           </div>

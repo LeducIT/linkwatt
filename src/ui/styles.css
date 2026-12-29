@@ -12,12 +12,12 @@
   --muted: light-dark(#4c625e, #afc6bf);
   --accent: light-dark(#007953, #67e4ae);
   --curve: light-dark(#009666, #51dca6);
-  --gold: light-dark(#f8be50, #ffcd6f);
+  --gold: light-dark(#b57900, #ffcd6f);
   --tint: light-dark(#e2f5e9, #164539);
   --soft: light-dark(#eff5f0, #112521);
   --card: light-dark(white, #172e2a);
   --stroke: light-dark(#dce5df, #314943);
-  --outline: light-dark(#cbdbd2, #47615e);
+  --outline: light-dark(#748c80, #648680);
   --shadow: light-dark(#0038201a, #0004);
   font:
     540 100%/1.6 Manrope,
@@ -78,7 +78,16 @@ p a {
   text-underline-offset: 3px;
   color: var(--accent);
 }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .skip {
+  min-height: 48px;
   position: absolute;
   z-index: 5;
   top: -10rem;
@@ -107,6 +116,7 @@ footer,
 .brand,
 .github,
 .tools button,
+nav a,
 footer a,
 .button,
 .badge {
@@ -121,11 +131,15 @@ footer {
   font-size: 0.93rem;
 }
 header {
-  height: 88px;
+  min-height: 88px;
   z-index: 2;
   justify-content: space-between;
+  /* Large text wraps the controls instead of widening the page. */
+  flex-wrap: wrap;
+  row-gap: 8px;
 }
 .brand {
+  min-height: 48px;
   gap: 10px;
   font-size: 1.52rem;
   font-weight: 800;
@@ -135,14 +149,22 @@ nav {
   gap: clamp(1.3rem, 2.5vw, 2.5rem);
 }
 .tools {
-  order: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   font-size: 0.89rem;
   font-weight: 740;
 }
+nav a,
+footer a {
+  justify-content: center;
+  min-width: 48px;
+  min-height: 48px;
+}
 .tools button,
 .github {
-  height: 40px;
+  min-width: 48px;
+  min-height: 48px;
   justify-content: center;
   gap: 7px;
   border-radius: 10px;
@@ -159,16 +181,6 @@ nav {
 #menu {
   display: none;
 }
-.tools a:hover,
-.tools button:hover {
-  background: var(--tint);
-}
-nav a:hover,
-footer a:hover,
-summary:hover {
-  color: var(--accent);
-}
-
 /* The horizon sits behind the top edge of the preview. */
 .hero {
   --scene: max(100vw, 1180px);
@@ -277,13 +289,6 @@ em {
     0 4px 12px var(--shadow),
     inset 0 1px #fff2;
 }
-.button:hover {
-  box-shadow: 0 5px 16px var(--shadow);
-  border-color: var(--accent);
-}
-.primary:hover {
-  background: light-dark(#005e42, #97f3c4);
-}
 
 .preview {
   width: min(1000px, 86%);
@@ -294,7 +299,7 @@ em {
   box-shadow:
     0 22px 60px var(--shadow),
     0 4px 10px #0923190a,
-    0 0 0 6px #ffffff40;
+    0 0 0 6px light-dark(#ffffff40, transparent);
   border-radius: 23px;
   padding: 24px 32px 32px;
   font-variant-numeric: tabular-nums;
@@ -311,6 +316,7 @@ em {
   align-items: center;
 }
 .preview-header {
+  flex-wrap: wrap;
   gap: 13px;
   margin-bottom: 25px;
 }
@@ -337,29 +343,71 @@ em {
   font-size: 0.75rem;
 }
 .periods {
+  gap: 8px;
   margin-left: auto;
   border-radius: 10px;
   padding: 4px;
   font-size: 0.84rem;
 }
 .periods button {
+  min-width: 48px;
+  min-height: 48px;
   padding: 5px 18px;
   border-radius: 7px;
-}
-.periods button:hover {
-  color: var(--ink);
 }
 .periods [aria-pressed='true'] {
   color: var(--accent);
   background: var(--card);
   box-shadow: 0 1px 5px var(--shadow);
 }
+@media (hover: hover) and (pointer: fine) {
+  .tools a:hover,
+  .tools button:hover {
+    background: var(--tint);
+  }
+  nav a:hover,
+  footer a:hover,
+  summary:hover {
+    color: var(--accent);
+  }
+  .button:hover {
+    box-shadow: 0 5px 16px var(--shadow);
+    border-color: var(--accent);
+  }
+  .primary:hover {
+    background: light-dark(#005e42, #97f3c4);
+  }
+  .periods button:hover {
+    color: var(--ink);
+  }
+}
+.tools a:active,
+.tools button:active {
+  background: var(--tint);
+}
+nav a:active,
+footer a:active,
+summary:active {
+  color: var(--accent);
+}
+.button:active {
+  box-shadow: none;
+  border-color: var(--accent);
+}
+.primary:active {
+  background: light-dark(#005e42, #97f3c4);
+}
+.periods button:active {
+  color: var(--ink);
+  background: var(--tint);
+}
 .readings {
   display: grid;
-  grid-template-columns: 1fr 32%;
+  grid-template-columns: minmax(0, 1fr) 32%;
   gap: 3%;
 }
 .total {
+  flex-wrap: wrap;
   gap: 9px;
   color: var(--muted);
   font-size: 0.82rem;
@@ -390,6 +438,7 @@ em {
   height: 15px;
 }
 .plot {
+  container-type: inline-size;
   height: 158px;
   position: relative;
   display: flex;
@@ -412,6 +461,8 @@ em {
   line-height: 0;
 }
 .axis {
+  /* With large text, seven labels still have to fit a narrow plot. */
+  font-size: min(1em, 8cqi);
   position: absolute;
   display: flex;
   justify-content: space-between;
@@ -437,7 +488,6 @@ em {
   background: var(--ink);
   color: var(--card);
   bottom: calc(100% + 13px);
-  transform: translateX(-50%);
   padding: 5px 10px;
   font-weight: 720;
   white-space: nowrap;
@@ -503,6 +553,7 @@ em {
   text-transform: uppercase;
 }
 h2 {
+  overflow-wrap: break-word;
   font-size: clamp(2rem, 3vw, 2.85rem);
   line-height: 1.2;
   margin-top: 10px;
@@ -596,6 +647,8 @@ footer {
   gap: 8%;
 }
 details {
+  /* Keeps neighbouring questions 8px apart as touch targets. */
+  padding-block: 4px;
   border-bottom: 1px solid var(--outline);
 }
 summary {
@@ -607,7 +660,7 @@ summary {
   justify-content: space-between;
   font-size: 1.1rem;
   font-weight: 760;
-  padding: 20px 0;
+  padding: 16px 0;
 }
 summary::-webkit-details-marker {
   display: none;
@@ -654,7 +707,7 @@ footer a {
     padding: 23px;
   }
   .readings {
-    grid-template-columns: 1fr 35%;
+    grid-template-columns: minmax(0, 1fr) 35%;
   }
   .breakdown {
     padding-left: 8%;
@@ -674,13 +727,10 @@ footer a {
 }
 @media (max-width: 1000px) {
   header {
-    height: 74px;
+    min-height: 74px;
   }
   #menu {
     display: flex;
-  }
-  .tools {
-    order: 0;
   }
   nav {
     display: none;
@@ -696,16 +746,17 @@ footer a {
   }
   nav.open {
     display: grid;
-    gap: 0;
+    gap: 8px;
   }
   nav a {
-    padding: 10px;
+    justify-content: flex-start;
+    padding: 0 10px;
   }
   .hero {
     padding: 36px 0 calc(90px + var(--overlap));
   }
   .readings {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 26px;
   }
   .breakdown {
@@ -753,10 +804,7 @@ footer a {
     height: 31px;
   }
   header {
-    gap: 4px;
-  }
-  .tools {
-    gap: 1px;
+    column-gap: 4px;
   }
   .tools button,
   .github {
@@ -798,7 +846,6 @@ footer a {
     border-radius: 17px;
   }
   .preview-header {
-    flex-wrap: wrap;
     justify-content: space-between;
     gap: 15px 3px;
     margin-bottom: 16px;
@@ -835,7 +882,6 @@ footer a {
   .total {
     font-size: 0.73rem;
     gap: 6px;
-    flex-wrap: wrap;
   }
   .total strong {
     font-size: 1.8rem;
@@ -847,6 +893,7 @@ footer a {
     margin-left: 1px;
   }
   .cost {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -920,6 +967,17 @@ footer a {
   }
 }
 @media (max-width: 360px) {
+  /* Three 48px controls and the brand have to share one row. */
+  .brand {
+    font-size: 1.2rem;
+  }
+  .brand img {
+    width: 28px;
+    height: 28px;
+  }
+  .tools [lang] svg {
+    display: none;
+  }
   .intro {
     padding: 0 10px;
   }
@@ -935,8 +993,5 @@ footer a {
   }
   .preview h2 {
     font-size: 0.94rem;
-  }
-  .peak span {
-    transform: translateX(-55%);
   }
 }
