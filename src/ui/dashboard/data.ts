@@ -109,9 +109,10 @@ export function hourly(intervals: Interval[], from: string, to: string) {
 
 export function format(en: boolean) {
   const locale = en ? 'en-GB' : 'fr-FR'
+  const missing = en ? 'n/a' : 'n.\u00a0d.'
   const number = (n: number | null | undefined, digits = 1, min = 0) =>
     n == null
-      ? '—'
+      ? missing
       : n.toLocaleString(locale, { maximumFractionDigits: digits, minimumFractionDigits: min })
   function date(day: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }) {
     const label = new Date(day + 'T12:00Z').toLocaleDateString(locale, {
@@ -134,8 +135,8 @@ export function format(en: boolean) {
     number,
     date,
     period,
-    eur: (n?: number | null) => (n == null ? '—' : number(n, 2, 2) + ' €'),
-    kwh: (wh?: number | null) => (wh == null ? '—' : number(wh / 1000, 2) + ' kWh'),
+    eur: (n?: number | null) => (n == null ? missing : number(n, 2, 2) + ' €'),
+    kwh: (wh?: number | null) => (wh == null ? missing : number(wh / 1000, 2) + ' kWh'),
   }
 }
 

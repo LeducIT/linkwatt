@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import type { Forecast } from '../../domain/forecast'
 import { Consumption, Heatmap, Split, Weather } from './Charts'
 import { alerts, api, through, useData, type Summary } from './data'
-import { Icon, State, useLocale } from './common'
+import { Icon, State, useLocale, useMedia } from './common'
 
 function Metric({
   icon,
@@ -13,10 +13,11 @@ function Metric({
 }: {
   icon: 'bolt' | 'euro' | 'peak' | 'moon'
   title: string
-  value: string
+  value: string | null
   unit: string
   children: ReactNode
 }) {
+  const { number } = useLocale()
   return (
     <section className={'card metric ' + icon}>
       <h2>
@@ -26,7 +27,7 @@ function Metric({
         {title}
       </h2>
       <strong>
-        {value} <small>{value === '—' ? '' : unit}</small>
+        {value ?? number(null)} <small>{value === null ? '' : unit}</small>
       </strong>
       <div className="detail">{children}</div>
     </section>
@@ -49,10 +50,15 @@ function Metrics({ summary: s }: { summary: Summary }) {
     if (delta === null || before === null)
       return en ? 'Comparison unavailable' : 'Comparaison indisponible'
     const percent = before > 0 ? Math.abs((100 * delta) / before) : null
+    // The arrow is visual only; screen readers get the direction in words.
+    const direction =
+      delta > 0 ? (en ? 'Up' : 'En hausse de') : delta < 0 ? (en ? 'Down' : 'En baisse de') : 'Stable'
     return (
       <>
         <span className={'pill ' + (delta > 0 ? 'warn' : '')}>
-          {delta > 0 ? '↗' : delta < 0 ? '↘' : '='} {percent === null ? amount : number(percent) + ' %'}
+          <span aria-hidden="true">{delta > 0 ? '↗' : delta < 0 ? '↘' : '='}</span>{' '}
+          <span className="sr-only">{direction} </span>
+          {percent === null ? amount : number(percent) + ' %'}
         </span>{' '}
         vs {prior}
       </>
@@ -63,7 +69,7 @@ function Metrics({ summary: s }: { summary: Summary }) {
       <Metric
         title={en ? 'Consumption' : 'Consommation'}
         icon="bolt"
-        value={s.totalWh === null ? '—' : prefix + number(s.totalWh / 1000, 2)}
+        value={s.totalWh === null ? null : prefix + number(s.totalWh / 1000, 2)}
         unit="kWh"
       >
         {change(deltaWh, previous.totalWh, kwh(deltaWh))}
@@ -71,7 +77,7 @@ function Metrics({ summary: s }: { summary: Summary }) {
       <Metric
         title={en ? 'Total cost' : 'Coût total'}
         icon="euro"
-        value={s.cost.totalEur === null ? '—' : prefix + number(s.cost.totalEur, 2, 2)}
+        value={s.cost.totalEur === null ? null : prefix + number(s.cost.totalEur, 2, 2)}
         unit="€"
       >
         {change(deltaEur, previous.cost.totalEur, eur(deltaEur))}
@@ -79,7 +85,7 @@ function Metrics({ summary: s }: { summary: Summary }) {
       <Metric
         title={en ? 'Peak power' : 'Puissance max.'}
         icon="peak"
-        value={peak ? number(peak.va / 1000, 2) : '—'}
+        value={peak ? number(peak.va / 1000, 2) : null}
         unit="kVA"
       >
         {ratio == null ? (
@@ -98,7 +104,7 @@ function Metrics({ summary: s }: { summary: Summary }) {
       <Metric
         title={en ? 'Night baseload' : 'Talon de nuit'}
         icon="moon"
-        value={number(s.baseloadW, 0)}
+        value={s.baseloadW === null ? null : number(s.baseloadW, 0)}
         unit="W"
       >
         {en ? 'Median · 1 am – 5 am' : 'Médiane · 1 h – 5 h'}
@@ -306,6 +312,7 @@ function Insights({ summary: s }: { summary: Summary }) {
 
 export function Overview({ query }: { query: string }) {
   const { en } = useLocale()
+  const wide = useMedia('(min-width: 740px)')
   const { data, error } = useData(query, (signal) => api<Summary>('summary?' + query, { signal }))
   if (!data)
     return (
@@ -330,15 +337,18 @@ export function Overview({ query }: { query: string }) {
         </a>
       </section>
     )
+  const year = data.period === 'year'
+  const split = <Split key="split" summary={data} />
+  const usage = year ? <Weather key="weather" summary={data} /> : <Heatmap key="heat" summary={data} />
+  const bill = <Bill key="bill" summary={data} />
   return (
     <div key={query} className="overview">
       <Metrics summary={data} />
       <div className="panels">
         <Consumption summary={data} />
-        <Split summary={data} />
-        {data.period !== 'year' ? <Heatmap summary={data} /> : <Weather summary={data} />}
-        <Bill summary={data} />
-        {data.period !== 'year' && <Weather summary={data} />}
+        {/* One column shows the bill second; the grid keeps it beside the heatmap. */}
+        {wide ? [split, usage, bill] : [bill, split, usage]}
+        {!year && <Weather key="weather" summary={data} />}
         <Insights summary={data} />
       </div>
     </div>

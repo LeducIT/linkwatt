@@ -33,7 +33,7 @@ it('serves the private app and settings via Access only', async () => {
   const feed = '/api/readings?kind=days&from=2024-01-01&to=2024-01-01'
   expect((await call(feed, 'GET', undefined, { Authorization: 'Bearer ' + token })).status).toBe(200)
   expect((await worker.mf.dispatchFetch('https://example.org' + feed)).status).toBe(401)
-  for (const path of ['/app', '/app/', '/app.html', '/app/settings', url]) {
+  for (const path of ['/app', '/app/', '/app.html', '/app/settings', '/app/settings/', url]) {
     const res = await call(path)
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-store')

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { addDays, parisToday } from '../../domain/dates'
 import { periodKinds, periodRange, type PeriodKind } from '../../domain/periods'
-import { Icon, Language, useLocale } from './common'
+import { Icon, Language, useLocale, useMedia } from './common'
 import { clampStart, through } from './data'
 import { Export } from './Export'
 import { Overview } from './Overview'
@@ -10,15 +10,16 @@ import './dashboard.css'
 
 function Dashboard({ toggle }: { toggle: () => void }) {
   const { en, period } = useLocale()
-  const settings = location.pathname === '/app/settings'
+  const settings = /^\/app\/settings\/?$/.test(location.pathname)
   const today = parisToday()
   const [kind, setKind] = useState<PeriodKind>('month')
   const [date, setDate] = useState(addDays(today, -1))
-  const [dark, setDark] = useState(
-    () =>
-      (localStorage.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) ===
-      'dark',
-  )
+  // Without an explicit choice, the theme keeps following the operating system.
+  const osDark = useMedia('(prefers-color-scheme: dark)')
+  const [theme, setTheme] = useState<string | undefined>(localStorage.theme)
+  const dark = theme ? theme === 'dark' : osDark
+  // Same breakpoint as dashboard.css. The DOM follows the visual order at every width.
+  const wide = useMedia('(min-width: 740px)')
   const [download, setDownload] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const { start, endExclusive } = periodRange(kind, date)
@@ -27,9 +28,50 @@ function Dashboard({ toggle }: { toggle: () => void }) {
   useEffect(() => {
     document.documentElement.lang = en ? 'en' : 'fr'
     document.title = title + ' · Linkwatt'
-    document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
-  }, [dark, en, title])
+    // An attribute, not an inline color-scheme: the build lowers light-dark() and only
+    // switches it for color-scheme rules declared in the stylesheet.
+    if (theme) document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    else delete document.documentElement.dataset.theme
+  }, [dark, theme, en, title])
   const themeLabel = dark ? (en ? 'Light mode' : 'Mode clair') : en ? 'Dark mode' : 'Mode sombre'
+  const nav = (
+    <nav key="nav">
+      <a href="/app" aria-current={!settings ? 'page' : undefined}>
+        <Icon name="grid" />
+        {en ? 'Overview' : 'Vue d’ensemble'}
+      </a>
+      <a href="/app/settings" aria-current={settings ? 'page' : undefined}>
+        <Icon name="settings" />
+        {en ? 'Settings' : 'Réglages'}
+      </a>
+    </nav>
+  )
+  const tools = (
+    <div key="tools" className="tools">
+      <button onClick={toggle} aria-label={en ? 'FR, Français' : 'EN, English'}>
+        <Icon name="globe" />
+        {en ? 'FR' : 'EN'}
+      </button>
+      <button
+        onClick={() => {
+          localStorage.theme = dark ? 'light' : 'dark'
+          setTheme(localStorage.theme)
+        }}
+        title={themeLabel}
+        aria-label={themeLabel}
+      >
+        <Icon name={dark ? 'sun' : 'moon'} />
+      </button>
+      <button
+        className="primary"
+        onClick={() => setDownload(true)}
+        aria-label={en ? 'Export CSV' : 'Exporter en CSV'}
+      >
+        <Icon name="download" />
+        <span>{en ? 'Export' : 'Exporter'}</span>
+      </button>
+    </div>
+  )
   return (
     <>
       <header>
@@ -40,40 +82,7 @@ function Dashboard({ toggle }: { toggle: () => void }) {
             </span>
             Linkwatt
           </a>
-          <nav>
-            <a href="/app" aria-current={!settings ? 'page' : undefined}>
-              <Icon name="grid" />
-              {en ? 'Overview' : 'Vue d’ensemble'}
-            </a>
-            <a href="/app/settings" aria-current={settings ? 'page' : undefined}>
-              <Icon name="settings" />
-              {en ? 'Settings' : 'Réglages'}
-            </a>
-          </nav>
-          <div className="tools">
-            <button onClick={toggle} aria-label={en ? 'FR — Français' : 'EN — English'}>
-              <Icon name="globe" />
-              {en ? 'FR' : 'EN'}
-            </button>
-            <button
-              onClick={() => {
-                localStorage.theme = dark ? 'light' : 'dark'
-                setDark(!dark)
-              }}
-              title={themeLabel}
-              aria-label={themeLabel}
-            >
-              <Icon name={dark ? 'sun' : 'moon'} />
-            </button>
-            <button
-              className="primary"
-              onClick={() => setDownload(true)}
-              aria-label={en ? 'Export CSV' : 'Exporter en CSV'}
-            >
-              <Icon name="download" />
-              <span>{en ? 'Export' : 'Exporter'}</span>
-            </button>
-          </div>
+          {wide ? [nav, tools] : [tools, nav]}
         </div>
       </header>
       <main className="wrap">

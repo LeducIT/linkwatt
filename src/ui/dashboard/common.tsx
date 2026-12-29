@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useSyncExternalStore } from 'react'
 import type { Bucket } from '../../domain/tariff'
 import { format } from './data'
 
@@ -18,6 +18,17 @@ export function useLocale() {
     red_hc: en ? 'Red · Off-peak' : 'Rouge · HC',
   }
   return { en, band, ...format(en) }
+}
+
+export function useMedia(query: string) {
+  return useSyncExternalStore(
+    (change) => {
+      const media = matchMedia(query)
+      media.addEventListener('change', change)
+      return () => media.removeEventListener('change', change)
+    },
+    () => matchMedia(query).matches,
+  )
 }
 
 const paths = {

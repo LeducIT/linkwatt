@@ -7,14 +7,14 @@ import { clampStart, clock, hourly, readings, through, useData, type Summary } f
 
 const colors: Record<Bucket, string> = {
   base: 'var(--green)',
-  hp: 'var(--green)',
-  hc: 'var(--mint)',
-  blue_hp: '#4277e9',
-  blue_hc: '#98bbff',
-  white_hp: '#8997a9',
-  white_hc: '#d4ddeb',
-  red_hp: '#de5466',
-  red_hc: '#ff9c99',
+  hp: 'var(--hp)',
+  hc: 'var(--hc)',
+  blue_hp: 'var(--blue-hp)',
+  blue_hc: 'var(--blue-hc)',
+  white_hp: 'var(--white-hp)',
+  white_hc: 'var(--white-hc)',
+  red_hp: 'var(--red-hp)',
+  red_hc: 'var(--red-hc)',
 }
 type Part = { key: Bucket | 'unknown'; wh: number; eur: number | null; color: string; name: string }
 function useSplit(s: Summary) {
@@ -397,8 +397,9 @@ export function Heatmap({ summary: s }: { summary: Summary }) {
   const [cell, setCell] = useState<number>()
   const row = cell === undefined ? undefined : grid[Math.floor(cell / 24)]
   const h = (cell ?? 0) % 24
+  const hour = row?.hours[h]
   const label = row
-    ? date(row.date) + ' · ' + clock(h * 60) + ' · ' + number(row.hours[h], 3) + ' kWh'
+    ? date(row.date) + ' · ' + clock(h * 60) + ' · ' + number(hour, 3) + (hour == null ? '' : ' kWh')
     : null
   return (
     <section className="card heat">

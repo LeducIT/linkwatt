@@ -78,19 +78,35 @@ function Contract({ initial }: { initial: Tariff[] }) {
     setStatus('pending')
     try {
       await save({ tariff: change })
-      const { tariffs: items } = await api<DashboardSettings>(path)
-      setTariffs(items)
-      select(validFrom, items)
-      await refresh()
-    } catch {
-      setStatus('error')
+    } catch (error) {
+      return setStatus(error instanceof Error && error.message === '400' ? 'invalid' : 'failed')
     }
+    // The write succeeded. A failed reload must neither hide that nor skip the recalculation,
+    // so the version merged here stands in for the server's copy.
+    const merged = {
+      offPeak: [],
+      ...existing,
+      ...change,
+      prices: { ...existing?.prices, ...change.prices },
+    } as Tariff
+    let items = [...tariffs.filter((t) => t.validFrom !== validFrom), merged].sort((a, b) =>
+      a.validFrom.localeCompare(b.validFrom),
+    )
+    try {
+      items = (await api<DashboardSettings>(path)).tariffs
+    } catch {
+      // Keep the merged list.
+    }
+    setTariffs(items)
+    select(validFrom, items)
+    await refresh()
   }
   const messages: Record<string, string> = {
     saved: en ? 'Saved.' : 'Modifications enregistrées.',
-    error: en
+    invalid: en
       ? 'Check prices and non-overlapping hours, then retry.'
       : 'Vérifiez les tarifs et les plages sans chevauchement, puis réessayez.',
+    failed: en ? 'Save failed. Try again.' : 'Échec de l’enregistrement. Réessayez.',
     duplicate: en
       ? 'Select the existing version for this date.'
       : 'Sélectionnez la version existante à cette date.',

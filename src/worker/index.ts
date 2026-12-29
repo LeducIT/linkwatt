@@ -21,7 +21,7 @@ registerTokenRoutes(app)
 registerConsumptionRoutes(app)
 registerSettingsRoutes(app)
 
-app.on('GET', ['/app', '/app/', '/app/settings', '/app.html'], async (c) => {
+app.on('GET', ['/app', '/app/', '/app/settings', '/app/settings/', '/app.html'], async (c) => {
   const page = await c.env.ASSETS.fetch(new URL('/app', c.req.url))
   return c.html(await page.text())
 })
