@@ -16,3 +16,6 @@ WEATHER_LON=
 # Cloudflare Access on loopback requests when ACCESS_TEAM_DOMAIN and
 # ACCESS_AUD are unset.
 # DEV_AUTH_BYPASS=1
+
+# Optional, for a private instance: uncomment to redirect / to the dashboard at /app.
+# ROOT_REDIRECT_TO_APP=1

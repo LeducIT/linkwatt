@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "npm run build && npm run db:migrate:local && wrangler dev --local --show-interactive-dev-session=false",
     "build": "vite build && wrangler deploy --dry-run --outdir dist/worker",
+    "build:site": "vite build --mode site && wrangler deploy --config wrangler.site.jsonc --dry-run",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
@@ -18,6 +19,7 @@
     "format:check": "prettier --check .",
     "import": "esbuild scripts/import.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/import.mjs --log-level=warning && node --env-file-if-exists=.import.env dist/import.mjs",
     "deploy": "vite build && npm run db:migrate:remote && wrangler deploy",
+    "deploy:site": "vite build --mode site && wrangler deploy --config wrangler.site.jsonc",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote"
   },
