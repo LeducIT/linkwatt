@@ -58,6 +58,7 @@ const paths = {
   idea: 'M9 21h6m-6-4c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9z',
   trend: 'm3 17 7-7 4 4 7-8m-6 0h6v6',
   plus: 'M4 12h16M12 4v16',
+  info: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 11v6M12 7.2v.1',
 }
 export function Icon({ name }: { name: keyof typeof paths }) {
   return (
@@ -106,6 +107,7 @@ export function CalendarButton({
   max,
   onPick,
   label,
+  disabled,
   children,
 }: {
   value: string
@@ -113,6 +115,7 @@ export function CalendarButton({
   max?: string
   onPick: (day: string) => void
   label?: string
+  disabled?: boolean
   children: ReactNode
 }) {
   const picker = useRef<HTMLInputElement>(null)
@@ -131,7 +134,7 @@ export function CalendarButton({
   }
   return (
     <span className="calendar">
-      <button type="button" aria-label={label} onClick={open}>
+      <button type="button" aria-label={label} disabled={disabled} onClick={open}>
         {children}
       </button>
       <input
