@@ -426,6 +426,27 @@ describe('usage changes', () => {
     expect(forecastBilling(old, TODAY, steady('2024-12-01')).usage.basis).toBe('seasonal')
   })
 
+  it('does not read before usageSince when computing the yearly trend', () => {
+    // Vacant home until moving in exactly one year ago (365 days before TODAY).
+    const movedIn = history('2024-12-01', TODAY, (d) => (d < '2025-03-01' ? 400 : 10_000), [free])
+    const exactYear = forecastBilling(plan({ usageSince: '2025-03-01' }), TODAY, movedIn)
+    expect(exactYear.usage).toMatchObject({ basis: 'seasonal', trend: null })
+    expect(exactYear.projection!.eur!.value).toBeCloseTo(730)
+    expect(exactYear.projection!.eur!.high).toBeCloseTo(730 + 184 * 2 * 0.1)
+
+    // Moved in 395 days before TODAY: enough post-usageSince pairs (>= 28) exist to compute a trend,
+    // without letting vacant days before usageSince distort it.
+    const earlier = history(
+      '2024-12-01',
+      TODAY,
+      (d) => (d < '2025-01-30' ? 400 : d >= '2026-01-01' ? 14_400 : 10_000),
+      [free],
+    )
+    const withTrend = forecastBilling(plan({ usageSince: '2025-01-30' }), TODAY, earlier)
+    expect(withTrend.usage.basis).toBe('seasonal')
+    expect(withTrend.usage.trend).toBeCloseTo(1.2)
+  })
+
   it('fills a gap with the level of its own side', () => {
     const hole = (d: string) => d >= '2025-11-03' && d < '2025-11-08'
     const usage = history(

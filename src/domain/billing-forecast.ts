@@ -181,12 +181,14 @@ function add(into: BucketTotals, bucket: Bucket, from: BucketTotals, factor: num
 }
 
 /** The last weeks compared with the same ones a year earlier. Null when too few can be. */
-function yearlyTrend(today: string, days: History['days']): number | null {
+function yearlyTrend(today: string, days: History['days'], since: string | null): number | null {
   let count = 0
   let now = 0
   let before = 0
   for (const date of eachDate(addDays(today, -TREND_DAYS), today)) {
-    const [a, b] = [dayEnergy(days.get(date)), dayEnergy(days.get(addDays(date, SAME_WEEKDAY)))]
+    const prior = addDays(date, SAME_WEEKDAY)
+    if (since !== null && prior < since) continue
+    const [a, b] = [dayEnergy(days.get(date)), dayEnergy(days.get(prior))]
     if (!a.whole || !b.whole) continue
     count++
     now += a.wh!
@@ -222,7 +224,7 @@ function buildModel(plan: BillingPlan, today: string, history: History) {
   let trend: number | null = null
   // After a change, the year holds two levels: the older one would lower the new one.
   if (since === null || since <= yearStart) {
-    trend = yearlyTrend(today, days)
+    trend = yearlyTrend(today, days, since)
     const trendFrom = addDays(today, -TREND_DAYS)
     const byMonth = new Map<string, Sample[]>()
     for (const date of eachDate(yearStart, today)) {

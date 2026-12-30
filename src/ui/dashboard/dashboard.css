@@ -107,6 +107,9 @@ a {
     background: light-dark(#005d43, #9afad6);
     color: light-dark(white, #07352a);
   }
+  .danger:hover {
+    color: light-dark(#7d1528, #ffc2c0);
+  }
 }
 button:active:not(:disabled),
 a:active,
@@ -348,12 +351,13 @@ dialog {
 .metric {
   padding: 14px 12px;
 }
-.metric h2 {
+.metric :is(h2, h3) {
   color: var(--muted);
   font-size: 0.85rem;
   font-weight: 680;
   gap: 6px;
   letter-spacing: -0.01em;
+  line-height: 1.35;
 }
 .badge-icon {
   background: var(--tint);
@@ -950,6 +954,7 @@ th:first-child {
   padding: 15px;
 }
 .instalments {
+  container-type: inline-size;
   display: grid;
   gap: 14px;
   list-style: none;
@@ -966,6 +971,14 @@ th:first-child {
 }
 .instalment .field {
   grid-column: 1 / -1;
+}
+@container (min-width: 35rem) {
+  .instalment {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 1fr) auto;
+  }
+  .instalment .field {
+    grid-column: auto;
+  }
 }
 .danger {
   color: light-dark(#a8243c, #ff9c99);
@@ -991,6 +1004,13 @@ fieldset .primary,
 }
 form > .link {
   margin-top: 8px;
+}
+form > .danger,
+form > .row {
+  margin-top: 12px;
+}
+form > .row p {
+  margin-top: 0;
 }
 form [role='status']:not(:empty) {
   display: block;
@@ -1064,7 +1084,7 @@ input:read-only {
   .metric {
     padding: 18px;
   }
-  .metric h2 {
+  .metric :is(h2, h3) {
     font-size: 1rem;
     gap: 10px;
   }
@@ -1081,14 +1101,6 @@ input:read-only {
     min-height: 216px;
     font-size: 0.85rem;
     margin-left: 40px;
-  }
-}
-@media (min-width: 640px) {
-  .instalment {
-    grid-template-columns: minmax(12rem, 1.3fr) minmax(6rem, 0.8fr) minmax(9rem, 1fr) auto;
-  }
-  .instalment .field {
-    grid-column: auto;
   }
 }
 @media (min-width: 740px) {
@@ -1233,10 +1245,10 @@ input:read-only {
   .wrap {
     width: calc(100% - 22px);
   }
-  .metric h2 {
+  .metric :is(h2, h3) {
     flex-wrap: wrap;
   }
-  .metric h2 span {
+  .metric :is(h2, h3) span {
     display: none;
   }
   .tools button:first-child svg {

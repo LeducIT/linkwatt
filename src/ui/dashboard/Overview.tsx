@@ -13,23 +13,26 @@ export function Metric({
   value,
   unit,
   children,
+  level = 2,
 }: {
   icon: 'bolt' | 'euro' | 'peak' | 'moon' | 'trend' | 'calendar'
   title: string
   value: string | null
   unit: string
   children: ReactNode
+  level?: 2 | 3
 }) {
   const { number } = useLocale()
+  const Heading = level === 3 ? 'h3' : 'h2'
   return (
     // `calendar` is already the class of the date picker.
     <section className={'card metric ' + (icon === 'calendar' ? 'debit' : icon)}>
-      <h2>
+      <Heading>
         <span className="badge-icon">
           <Icon name={icon} />
         </span>
         {title}
-      </h2>
+      </Heading>
       <strong>
         {value ?? number(null)} <small>{value === null ? '' : unit}</small>
       </strong>

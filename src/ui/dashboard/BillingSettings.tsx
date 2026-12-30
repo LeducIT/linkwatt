@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
   DEFAULT_WARNING_MULTIPLE,
   generateInstalments,
+  isAmount,
+  MAX_AMOUNT_EUR,
   MAX_INSTALMENTS,
   planProblem,
   type BillingPlan,
@@ -50,9 +52,11 @@ function useProblems(): Record<PlanProblem, string> {
 
 /** Fills the list: N monthly instalments from a first date, which can then be edited one by one. */
 function Generator({
+  form,
   start,
   onGenerate,
 }: {
+  form: string
   start: string
   onGenerate: (instalments: Instalment[]) => void
 }) {
@@ -62,7 +66,7 @@ function Generator({
   const [count, setCount] = useState('11')
   const ready =
     isValidIsoDate(date) &&
-    Number(amount) > 0 &&
+    isAmount(Number(amount)) &&
     Number.isInteger(Number(count)) &&
     Number(count) >= 1 &&
     Number(count) <= MAX_INSTALMENTS
@@ -80,6 +84,7 @@ function Generator({
       <div className="fields">
         <DateInput
           label={en ? 'First instalment' : 'Première échéance'}
+          form={form}
           defaultValue={start}
           optional
           onChange={setDate}
@@ -88,8 +93,10 @@ function Generator({
           {en ? 'Instalment amount (€)' : 'Montant de l’échéance (€)'}
           <input
             type="number"
+            form={form}
             step="0.01"
             min="0.01"
+            max={MAX_AMOUNT_EUR}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
           />
@@ -98,6 +105,7 @@ function Generator({
           {en ? 'Number of instalments' : 'Nombre d’échéances'}
           <input
             type="number"
+            form={form}
             step="1"
             min="1"
             max={MAX_INSTALMENTS}
@@ -134,6 +142,8 @@ function Editor({ initial }: { initial: BillingPlan | null }) {
   const [status, setStatus] = useState('')
   const [confirming, setConfirming] = useState(false)
   const plan = saved ? initial : null
+  const pending = status === 'pending'
+  const generatorForm = useId()
   const section = useRef<HTMLElement>(null)
   // The dashboard links here, but the browser looked for the target before it was loaded.
   useEffect(() => {
@@ -218,7 +228,7 @@ function Editor({ initial }: { initial: BillingPlan | null }) {
           : 'L’échéancier de votre fournisseur, pour estimer la facture ou le remboursement de fin de période. Il reste dans votre base de données.'}
       </p>
       <form onSubmit={submit} key={version}>
-        <fieldset disabled={status === 'pending'} onInput={() => setStatus('')}>
+        <fieldset disabled={pending} onInput={() => setStatus('')}>
           <div className="fields">
             <label>
               {en ? 'Supplier (optional)' : 'Fournisseur (facultatif)'}
@@ -262,6 +272,7 @@ function Editor({ initial }: { initial: BillingPlan | null }) {
 
           <Generator
             key={start && isValidIsoDate(start) ? start : 'none'}
+            form={generatorForm}
             start={rows[0]?.date || start}
             onGenerate={generate}
           />
@@ -400,19 +411,26 @@ function Editor({ initial }: { initial: BillingPlan | null }) {
                   ? 'Delete the plan and all its instalments?'
                   : 'Supprimer le plan et toutes ses échéances ?'}
               </p>
-              <button type="button" className="danger" onClick={remove}>
+              <button type="button" className="danger" disabled={pending} onClick={remove}>
                 {en ? 'Delete for good' : 'Supprimer définitivement'}
               </button>
-              <button type="button" onClick={() => setConfirming(false)}>
+              <button type="button" disabled={pending} onClick={() => setConfirming(false)}>
                 {en ? 'Cancel' : 'Annuler'}
               </button>
             </div>
           ) : (
-            <button type="button" className="danger" onClick={() => setConfirming(true)}>
+            <button
+              type="button"
+              className="danger"
+              disabled={pending}
+              onClick={() => setConfirming(true)}
+            >
               {en ? 'Delete the plan' : 'Supprimer le plan'}
             </button>
           ))}
       </form>
+      {/* Keeps the generator's scratch inputs out of the main form's constraint validation. */}
+      <form id={generatorForm} noValidate hidden onSubmit={(e) => e.preventDefault()} />
     </section>
   )
 }

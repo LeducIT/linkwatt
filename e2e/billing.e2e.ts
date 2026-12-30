@@ -136,3 +136,48 @@ for (const [device, viewport] of Object.entries({
     })
   })
 }
+
+test('billing settings layout, spacing and generator isolation', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 900 })
+  await open(page, seasonal, '/app/settings')
+  const billing = page.locator('#billing')
+  await expect(billing.getByRole('button', { name: 'Supprimer le plan' })).toBeVisible()
+
+  // With empty status, Save and Delete (and its confirmation row) keep at least 8px vertical gap.
+  const saveBtn = billing.getByRole('button', { name: 'Enregistrer le plan de facturation' })
+  const deleteBtn = billing.getByRole('button', { name: 'Supprimer le plan' })
+  const saveBox = (await saveBtn.boundingBox())!
+  const deleteBox = (await deleteBtn.boundingBox())!
+  expect(deleteBox.y - (saveBox.y + saveBox.height)).toBeGreaterThanOrEqual(8)
+
+  await deleteBtn.click()
+  const saveBoxAfter = (await saveBtn.boundingBox())!
+  const confirmRow = billing.locator('form > .row')
+  const confirmBox = (await confirmRow.boundingBox())!
+  expect(confirmBox.y - (saveBoxAfter.y + saveBoxAfter.height)).toBeGreaterThanOrEqual(8)
+  await billing.getByRole('button', { name: 'Annuler' }).click()
+
+  // Large text (24px browser default font size) never overflows #billing or the document.
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Page.enable')
+  await cdp.send('Page.setFontSizes', { fontSizes: { standard: 24, fixed: 24 } })
+  await expect(page.locator('html')).toHaveCSS('font-size', '21px')
+  for (const width of [360, 640, 740, 1280]) {
+    await page.setViewportSize({ width, height: 900 })
+    const overflow = await page.evaluate(() => ({
+      doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      card:
+        document.querySelector('#billing')!.scrollWidth -
+        document.querySelector('#billing')!.clientWidth,
+    }))
+    expect(overflow, `overflow at ${width}px with 24px default text`).toEqual({ doc: 0, card: 0 })
+  }
+
+  // Invalid scratch values in the generator do not block submitting a valid plan.
+  await billing.getByLabel('Première échéance', { exact: true }).fill('99/99/2026')
+  await billing.getByLabel('Montant de l’échéance').fill('10.123')
+  await billing.getByLabel('Nombre d’échéances').fill('99')
+  await expect(billing.getByRole('button', { name: 'Générer les échéances' })).toBeDisabled()
+  await saveBtn.click()
+  await expect(billing.getByRole('status')).toHaveText('Plan de facturation enregistré.')
+})

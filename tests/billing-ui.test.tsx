@@ -102,7 +102,10 @@ describe('dashboard section', () => {
     expect(text('.notice')).toMatch(/pourraient changer.*70 €.*dépasse 1 fois.*60,00 €.*possibilité/)
     act(() => root!.unmount())
     await show({ warningMultiple: 1 }, steady(), true)
-    expect(text('.notice')).toMatch(/could change.*exceeds 1 times.*only a possibility/)
+    expect(text('.notice')).toMatch(/could change.*exceeds the monthly instalment.*only a possibility/)
+    act(() => root!.unmount())
+    await show({ warningMultiple: 1.1 }, steady(), true)
+    expect(text('.notice')).toMatch(/could change.*exceeds 1\.1 times the monthly instalment/)
   })
 
   it('says that a short history makes a rough estimate', async () => {
@@ -126,6 +129,7 @@ describe('dashboard section', () => {
 
   it.each([
     [steady('2026-02-25'), /7 jours de relevés complets parmi les 28 derniers \(4 connus\)/],
+    [steady('2026-02-28'), /7 jours de relevés complets parmi les 28 derniers \(1 connu\)/],
     [steady('2024-12-01', []), /Aucun tarif enregistré/],
     [
       steady('2024-12-01', [{ ...free, validFrom: '2025-10-01' }]),
@@ -136,6 +140,43 @@ describe('dashboard section', () => {
     expect(text('.notice')).toMatch(message)
     expect(text('.metric.trend')).toContain('n. d.')
     expect(text('.bill')).toContain('Indisponible sans coût estimé.')
+  })
+
+  it('formats balance ranges cleanly around zero and keeps singular/plural agreement', async () => {
+    const baseForecast = forecastBilling(plan, TODAY, steady())
+    for (const [balance, fr, en] of [
+      [{ low: -0.3, value: 10, high: 20 }, 'Fourchette : de 0 € à 20 €', 'Range: 0 € to 20 €'],
+      [{ low: -20, value: -10, high: -0.3 }, 'Fourchette : de 0 € à 20 €', 'Range: 0 € to 20 €'],
+      [
+        { low: -20, value: -2, high: 15 },
+        'Fourchette : de 20 € remboursés à 15 € à payer',
+        'Range: 20 € refunded to 15 € to pay',
+      ],
+      [
+        { low: -1, value: 5, high: 15 },
+        'Fourchette : de 1 € remboursé à 15 € à payer',
+        'Range: 1 € refunded to 15 € to pay',
+      ],
+    ] as const) {
+      reply = () => ({ body: { plan, forecast: { ...baseForecast, balance } } })
+      await render(<Billing />)
+      expect(text('.metric.trend')).toContain(fr)
+      act(() => root!.unmount())
+      await render(<Billing />, true)
+      expect(text('.metric.trend')).toContain(en)
+      act(() => root!.unmount())
+    }
+    // Single missing day, single remaining instalment, and h3 headings for metrics under h2.
+    const oneGap = history('2024-12-01', TODAY, (d) => (d === '2025-11-10' ? null : 10_000), [free])
+    const oneLeft = generateInstalments('2025-09-05', 7, 60)
+    await show({ instalments: oneLeft }, oneGap)
+    expect(text('.basis')).toContain('1 jour sans relevé complet ou sans prix : estimé uniquement')
+    expect(text('.bill')).toContain('sur l’échéance restante.')
+    expect(document.querySelectorAll('.billing .metric h3')).toHaveLength(4)
+    expect(document.querySelectorAll('.billing .metric h2')).toHaveLength(0)
+    act(() => root!.unmount())
+    await show({ instalments: oneLeft }, oneGap, true)
+    expect(text('.bill')).toContain('on the remaining instalment')
   })
 
   it('handles a period to come, a finished one and no instalment left', async () => {
@@ -160,6 +201,8 @@ describe('dashboard section', () => {
     )
     expect(text()).toContain('Cette période est terminée')
     expect(text('.bill')).toContain('plus aucune échéance à ajuster')
+    expect(text('.legend')).not.toContain('Coût estimé')
+    expect(text('.legend')).not.toContain('Fourchette')
     act(() => root!.unmount())
     await show({ instalments: generateInstalments('2025-09-05', 6, 60) }, steady())
     expect(text('.metric.debit')).toContain('Plus aucune échéance')
@@ -299,6 +342,45 @@ describe('settings editor', () => {
     expect(document.querySelectorAll('.instalment')).toHaveLength(0)
     expect((field('Début de la période') as HTMLInputElement).value).toBe('')
     expect((field('Fournisseur') as HTMLInputElement).value).toBe('')
+    expect(text('[role=status]')).toBe('Plan de facturation supprimé.')
+  })
+
+  it('does not let invalid generator scratch values block saving a valid plan', async () => {
+    reply = () => ({ body: { plan } })
+    await render(<BillingSettings />)
+    type(field('Première échéance'), '99/99/2026')
+    type(field('Montant de l’échéance'), '10.123')
+    type(field('Nombre d’échéances'), '99')
+    expect((button('Générer les échéances') as HTMLButtonElement).disabled).toBe(true)
+    const mainForm = find<HTMLFormElement>('form:not([hidden])')
+    expect(mainForm.checkValidity()).toBe(true)
+    await save()
+    expect(sent()).toHaveLength(1)
+    expect(text('[role=status]')).toBe('Plan de facturation enregistré.')
+  })
+
+  it('disables delete controls while a save or delete request is pending', async () => {
+    let finish!: (response: Response) => void
+    vi.stubGlobal('fetch', (_url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      if (method === 'GET')
+        return Promise.resolve(new Response(JSON.stringify({ plan }), { status: 200 }))
+      return new Promise<Response>((resolve) => {
+        finish = resolve
+      })
+    })
+    await render(<BillingSettings />)
+    act(() => button('Enregistrer le plan de facturation').click())
+    expect((button('Supprimer le plan') as HTMLButtonElement).disabled).toBe(true)
+    finish(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    await settle()
+    expect((button('Supprimer le plan') as HTMLButtonElement).disabled).toBe(false)
+    await click(button('Supprimer le plan'))
+    act(() => button('Supprimer définitivement').click())
+    expect((button('Supprimer définitivement') as HTMLButtonElement).disabled).toBe(true)
+    expect((button('Annuler') as HTMLButtonElement).disabled).toBe(true)
+    finish(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    await settle()
     expect(text('[role=status]')).toBe('Plan de facturation supprimé.')
   })
 

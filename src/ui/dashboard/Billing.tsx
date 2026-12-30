@@ -20,14 +20,16 @@ function useAmounts() {
     low === high ? low : en ? `${low} to ${high}` : `de ${low} à ${high}`
   const range = ({ low, high }: Range) => between(about(low), about(high))
   /** A balance: positive to pay, negative to be refunded. */
-  const side = (value: number) =>
-    Math.round(value) >= 0 ? (en ? 'to pay' : 'à payer') : en ? 'refunded' : 'remboursés'
-  const balanceRange = ({ low, high }: Range) =>
-    side(low) === side(high)
-      ? low < 0
-        ? between(about(high), about(low))
-        : between(about(low), about(high))
-      : between(`${about(low)} ${side(low)}`, `${about(high)} ${side(high)}`)
+  const balanceRange = ({ low, high }: Range) => {
+    const lo = Math.round(low)
+    const hi = Math.round(high)
+    if (lo >= 0) return between(about(lo), about(hi))
+    if (hi <= 0) return between(about(hi), about(lo))
+    return between(
+      `${about(lo)} ${en ? 'refunded' : lo === -1 ? 'remboursé' : 'remboursés'}`,
+      `${about(hi)} ${en ? 'to pay' : 'à payer'}`,
+    )
+  }
   return { ...locale, about, range, balanceRange }
 }
 
@@ -62,6 +64,7 @@ function Tiles({ forecast: f }: Props) {
   return (
     <div className="metrics">
       <Metric
+        level={3}
         icon="trend"
         title={en ? 'Estimated true-up' : 'Régularisation estimée'}
         value={balance && number(Math.abs(Math.round(balance.value)), 0)}
@@ -94,6 +97,7 @@ function Tiles({ forecast: f }: Props) {
         )}
       </Metric>
       <Metric
+        level={3}
         icon="calendar"
         title={en ? 'Next debit' : 'Prochain prélèvement'}
         value={payments.next && number(payments.next.amountEur, 2, 2)}
@@ -112,6 +116,7 @@ function Tiles({ forecast: f }: Props) {
         </span>
       </Metric>
       <Metric
+        level={3}
         icon="euro"
         title={en ? 'Actual cost to date' : 'Coût réel à ce jour'}
         value={
@@ -136,6 +141,7 @@ function Tiles({ forecast: f }: Props) {
         </span>
       </Metric>
       <Metric
+        level={3}
         icon="bolt"
         title={en ? 'Cost of the full period' : 'Coût de la période entière'}
         value={total ? number(Math.round(total.value), 0) : null}
@@ -180,7 +186,8 @@ function Chart({ plan, forecast: f }: Props) {
   const x = (day: string) => daysBetween(start, day) / periodDays
   const end = (day: string) => x(addDays(day, 1))
   const hasActual = series.some((point) => point.actualEur !== null)
-  const hasProjection = series.some((point) => point.projectedEur !== null)
+  const ahead = series.filter((p) => p.projectedEur !== null)
+  const hasProjection = ahead.length > 1
   const lowerBound = f.toDate.cost.lowerBound
   const now = series.findLast((point) => point.actualEur !== null)
   const total = paidBy(f, f.lastDay)
@@ -193,7 +200,6 @@ function Chart({ plan, forecast: f }: Props) {
   const actual = series.flatMap((p): [number, number][] =>
     p.actualEur === null ? [] : [[end(p.date), p.actualEur]],
   )
-  const ahead = series.filter((p) => p.projectedEur !== null)
   const projected = (key: keyof Range) =>
     ahead.map((p): [number, number] => [end(p.date), p.projectedEur![key]])
   // Payments go up in steps, on their exact dates. What is still to come is dashed, as for costs.
@@ -399,9 +405,13 @@ function PaymentsCard({ forecast: f }: Props) {
                 ? en
                   ? 'What is already paid should cover the whole period.'
                   : 'Les versements déjà faits devraient couvrir toute la période.'
-                : en
-                  ? `on each of the ${p.scheduledCount} remaining instalments (range: ${range(level)}).`
-                  : `sur chacune des échéances restantes (${p.scheduledCount}). Fourchette : ${range(level)}.`}
+                : p.scheduledCount === 1
+                  ? en
+                    ? `on the remaining instalment (range: ${range(level)}).`
+                    : `sur l’échéance restante. Fourchette : ${range(level)}.`
+                  : en
+                    ? `on each of the ${p.scheduledCount} remaining instalments (range: ${range(level)}).`
+                    : `sur chacune des échéances restantes (${p.scheduledCount}). Fourchette : ${range(level)}.`}
             </p>
           </>
         ) : (
@@ -618,7 +628,7 @@ function Basis({ plan, forecast: f }: Props) {
     items.push(
       en
         ? `${count(projection.filledDays)} without a complete reading or price: estimated in the projection only.`
-        : `${count(projection.filledDays)} sans relevé complet ou sans prix : estimés uniquement dans la projection.`,
+        : `${count(projection.filledDays)} sans relevé complet ou sans prix : ${projection.filledDays === 1 ? 'estimé' : 'estimés'} uniquement dans la projection.`,
     )
   const bands = Object.entries(projection?.buckets ?? {}) as [Bucket, { wh: number }][]
   const sum = bands.reduce((total, [, { wh }]) => total + wh, 0)
@@ -675,7 +685,7 @@ function Messages({ plan, forecast: f }: Props) {
           </h3>
           <p>
             {en
-              ? `The estimated amount to pay (${about(balance.value)}) exceeds ${number(warning.multiple)} times the monthly instalment (${eur(warning.limitEur)}). Some suppliers adjust instalments during the year above such a level. This is only a possibility, based on an estimate.`
+              ? `The estimated amount to pay (${about(balance.value)}) exceeds ${warning.multiple === 1 ? 'the monthly instalment' : `${number(warning.multiple)} times the monthly instalment`} (${eur(warning.limitEur)}). Some suppliers adjust instalments during the year above such a level. This is only a possibility, based on an estimate.`
               : `Le montant à payer estimé (${about(balance.value)}) dépasse ${number(warning.multiple)} fois la mensualité (${eur(warning.limitEur)}). Certains fournisseurs ajustent les mensualités en cours d’année au-delà d’un tel niveau. Ce n’est qu’une possibilité, fondée sur une estimation.`}
           </p>
         </section>
@@ -691,10 +701,10 @@ function Messages({ plan, forecast: f }: Props) {
               ? usage.source !== null && usage.since! > addDays(f.today, -28)
                 ? en
                   ? `It needs 7 complete days of readings since ${fullDate(usage.since!)} (${usage.recentDays} known).`
-                  : `Il faut 7 jours de relevés complets depuis le ${fullDate(usage.since!)} (${usage.recentDays} connus).`
+                  : `Il faut 7 jours de relevés complets depuis le ${fullDate(usage.since!)} (${count(usage.recentDays, 'connu')}).`
                 : en
                   ? `It needs 7 complete days of readings among the last 28 (${usage.recentDays} known), or a full year of history.`
-                  : `Il faut 7 jours de relevés complets parmi les 28 derniers (${usage.recentDays} connus), ou une année entière d’historique.`
+                  : `Il faut 7 jours de relevés complets parmi les 28 derniers (${count(usage.recentDays, 'connu')}), ou une année entière d’historique.`
               : missing === 'price'
                 ? en
                   ? 'A price or a Tempo colour is missing, so consumption cannot be priced.'
