@@ -117,7 +117,8 @@ fieldset:disabled {
   cursor: default;
 }
 :focus-visible,
-.picker label:focus-within {
+.picker label:focus-within,
+.calendar:focus-within {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
@@ -308,7 +309,8 @@ p {
 .picker label svg {
   color: var(--muted);
 }
-.picker input {
+.picker input,
+.calendar input {
   position: absolute;
   inset: 0;
   opacity: 0;
@@ -316,12 +318,8 @@ p {
   height: 100%;
   cursor: pointer;
 }
-.picker input:focus-visible {
-  opacity: 1;
-  background: var(--surface);
-  text-align: center;
-}
-.picker input::-webkit-calendar-picker-indicator {
+.picker input::-webkit-calendar-picker-indicator,
+.calendar input::-webkit-calendar-picker-indicator {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -783,6 +781,7 @@ form [role='status']:not(:empty) {
   margin-top: 12px;
 }
 .fields {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.4rem), 1fr));
   gap: 15px;
@@ -805,8 +804,28 @@ select {
   font-size: 1rem;
   min-height: 48px;
 }
-input:read-only:not([type='time']) {
+input:read-only {
   background: var(--soft);
+}
+.date-input {
+  display: flex;
+  gap: 8px;
+}
+/* A whole date and its calendar button do not fit in half of a narrow form. */
+@container (max-width: 22.9rem) {
+  .fields label:has(.date-input) {
+    grid-column: 1 / -1;
+  }
+}
+.calendar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  min-height: 48px;
+  border: 1px solid light-dark(#c6d5d0, #485f5b);
+  border-radius: 9px;
 }
 .range {
   align-items: flex-end;

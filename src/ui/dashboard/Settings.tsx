@@ -1,9 +1,16 @@
 import { useState, type FormEvent } from 'react'
 import { parisToday } from '../../domain/dates'
 import { priceBands, type Coordinates, type DashboardSettings } from '../../domain/dashboard'
-import { tariffAt, tariffKinds, type Tariff, type TariffKind } from '../../domain/tariff'
-import { Icon, State, useLocale } from './common'
-import { api, clock, useData } from './data'
+import {
+  tariffAt,
+  tariffKinds,
+  type MinuteRange,
+  type Tariff,
+  type TariffKind,
+} from '../../domain/tariff'
+import { DateInput, Icon, State, useLocale } from './common'
+import { api, useData } from './data'
+import { clock, clockPattern, numericDate, parseClock } from './format'
 
 const path = 'settings/dashboard'
 function save(change: object) {
@@ -13,9 +20,9 @@ function save(change: object) {
     body: JSON.stringify(change),
   })
 }
-function minutes(value: string) {
-  const [h, m] = value.split(':').map(Number)
-  return h * 60 + m
+// Off-peak hours are edited as text, so that they read on a 24-hour clock in every browser.
+function asText(ranges: MinuteRange[]) {
+  return ranges.map(({ start, end }) => ({ start: clock(start), end: clock(end) }))
 }
 function Contract({ initial }: { initial: Tariff[] }) {
   const { en, band } = useLocale()
@@ -26,7 +33,7 @@ function Contract({ initial }: { initial: Tariff[] }) {
   const existing = tariffs.find((t) => t.validFrom === version)
   const source = existing ?? tariffs.at(-1)
   const [kind, setKind] = useState<TariffKind>(source?.kind ?? 'base')
-  const [ranges, setRanges] = useState(source?.offPeak ?? [])
+  const [ranges, setRanges] = useState(asText(source?.offPeak ?? []))
   const [status, setStatus] = useState('')
   const busy = status === 'pending' || status === 'refresh'
   const labels = { base: 'Base', hphc: 'HP/HC', tempo: 'Tempo' }
@@ -34,7 +41,7 @@ function Contract({ initial }: { initial: Tariff[] }) {
     const t = items.find((t) => t.validFrom === date) ?? items.at(-1)
     setVersion(date)
     setKind(t?.kind ?? 'base')
-    setRanges(t?.offPeak ?? [])
+    setRanges(asText(t?.offPeak ?? []))
     setStatus('')
   }
   async function refresh() {
@@ -72,7 +79,7 @@ function Contract({ initial }: { initial: Tariff[] }) {
       const ends = form.getAll('end')
       const offPeak = form
         .getAll('start')
-        .map((v, i) => ({ start: minutes(String(v)), end: minutes(String(ends[i])) }))
+        .map((v, i) => ({ start: parseClock(String(v))!, end: parseClock(String(ends[i]))! }))
       if (JSON.stringify(offPeak) !== JSON.stringify(existing?.offPeak)) change.offPeak = offPeak
     }
     setStatus('pending')
@@ -113,7 +120,9 @@ function Contract({ initial }: { initial: Tariff[] }) {
     refresh: en ? 'Updating daily totals…' : 'Recalcul des journées…',
     pending: '…',
   }
-  const slots = ranges.length ? ranges : [{ start: 1320, end: 360 }]
+  const slots = ranges.length ? ranges : [{ start: '22:00', end: '06:00' }]
+  const setSlot = (i: number, field: 'start' | 'end', value: string) =>
+    setRanges(slots.map((r, j) => (i === j ? { ...r, [field]: value } : r)))
   return (
     <section className="card contract">
       <h2>{en ? 'Electricity contract' : 'Contrat d’électricité'}</h2>
@@ -130,7 +139,7 @@ function Contract({ initial }: { initial: Tariff[] }) {
               <select value={version} onChange={(e) => select(e.target.value)}>
                 {[...tariffs].reverse().map((t) => (
                   <option key={t.validFrom} value={t.validFrom}>
-                    {t.validFrom} · {labels[t.kind]} · {t.subscribedKva} kVA
+                    {numericDate(t.validFrom)} · {labels[t.kind]} · {t.subscribedKva} kVA
                   </option>
                 ))}
                 <option value="">{en ? '+ New version' : '+ Nouvelle version'}</option>
@@ -140,12 +149,9 @@ function Contract({ initial }: { initial: Tariff[] }) {
           <div className="fields" key={version}>
             <label>
               {en ? 'Effective from' : 'Date d’effet'}
-              <input
-                type="date"
+              <DateInput
                 name="validFrom"
-                required
                 readOnly={!!existing}
-                min="2000-01-01"
                 defaultValue={version || (!tariffs.length ? parisToday() : '')}
               />
             </label>
@@ -205,17 +211,21 @@ function Contract({ initial }: { initial: Tariff[] }) {
                     <label key={field}>
                       {field === 'start' ? (en ? 'From' : 'Début') : en ? 'Until' : 'Fin'}
                       <input
-                        type="time"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder="HH:MM"
+                        title="HH:MM (00:00 – 23:59)"
+                        pattern={clockPattern}
+                        maxLength={5}
                         required
                         name={field}
-                        value={Number.isFinite(range[field]) ? clock(range[field]) : ''}
-                        onChange={(e) =>
-                          setRanges(
-                            slots.map((r, j) =>
-                              i === j ? { ...r, [field]: minutes(e.target.value) } : r,
-                            ),
-                          )
-                        }
+                        value={range[field]}
+                        onChange={(e) => setSlot(i, field, e.target.value)}
+                        onBlur={() => {
+                          const minute = parseClock(range[field])
+                          if (minute !== null) setSlot(i, field, clock(minute))
+                        }}
                       />
                     </label>
                   ))}
@@ -233,7 +243,7 @@ function Contract({ initial }: { initial: Tariff[] }) {
               <button
                 type="button"
                 className="link"
-                onClick={() => setRanges([...slots, { start: 720, end: 840 }])}
+                onClick={() => setRanges([...slots, { start: '12:00', end: '14:00' }])}
               >
                 <Icon name="plus" />
                 {en ? 'Add a range' : 'Ajouter une plage'}
@@ -318,7 +328,7 @@ function Location({ initial }: { initial: Coordinates }) {
 }
 
 export function Settings() {
-  const { en } = useLocale()
+  const { en, dateTime } = useLocale()
   const { data, error } = useData(path, (signal) => api<DashboardSettings>(path, { signal }))
   if (!data) return <State error={error} />
   const jobStatus = {
@@ -345,15 +355,7 @@ export function Settings() {
             <div className="job" key={job.dataset}>
               <div>
                 {names[job.dataset]}
-                {job.lastSuccess && (
-                  <p>
-                    {new Date(job.lastSuccess).toLocaleString(en ? 'en-GB' : 'fr-FR', {
-                      dateStyle: 'medium',
-                      timeStyle: 'short',
-                      timeZone: 'Europe/Paris',
-                    })}
-                  </p>
-                )}
+                {job.lastSuccess && <p>{dateTime(job.lastSuccess)}</p>}
               </div>
               <span className={'pill ' + job.status}>{jobStatus[job.status]}</span>
             </div>

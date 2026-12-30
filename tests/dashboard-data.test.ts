@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { dayBounds } from '../src/domain/dates'
-import { csv, format, hourly, windows } from '../src/ui/dashboard/data'
+import { csv, hourly, windows } from '../src/ui/dashboard/data'
+import { format } from '../src/ui/dashboard/format'
 
 it('chunks inclusive date ranges without gaps, overlap or an extra request', () => {
   expect(windows('2024-02-25', '2024-03-09', 7)).toEqual([

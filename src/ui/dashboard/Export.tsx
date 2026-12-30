@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { parisToday } from '../../domain/dates'
 import { csv, readings } from './data'
-import { Icon, useLocale } from './common'
+import { DateInput, Icon, useLocale } from './common'
 
 export function Export({ from, to, close }: { from: string; to: string; close: () => void }) {
   const { en } = useLocale()
@@ -68,24 +68,15 @@ export function Export({ from, to, close }: { from: string; to: string; close: (
           <div className="fields">
             <label>
               {en ? 'From' : 'Du'}
-              <input
-                type="date"
-                required
-                min="2000-01-01"
-                max={parisToday()}
-                value={start}
-                onChange={(e) => setStart(e.target.value)}
-              />
+              <DateInput max={parisToday()} defaultValue={from} onChange={setStart} />
             </label>
             <label>
               {en ? 'Through' : 'Au'}
-              <input
-                type="date"
-                required
-                min={start}
+              <DateInput
+                min={start || undefined}
                 max={parisToday()}
-                value={end}
-                onChange={(e) => setEnd(e.target.value)}
+                defaultValue={to}
+                onChange={setEnd}
               />
             </label>
           </div>

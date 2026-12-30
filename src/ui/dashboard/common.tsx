@@ -1,7 +1,14 @@
 import type { ReactNode } from 'react'
-import { createContext, useContext, useSyncExternalStore } from 'react'
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import type { Bucket } from '../../domain/tariff'
-import { format } from './data'
+import { format, numericDate, parseDate } from './format'
 
 export const Language = createContext(false)
 export function useLocale() {
@@ -84,5 +91,78 @@ export function State({ error, children }: { error?: boolean; children?: ReactNo
         (children ?? (en ? 'Loading…' : 'Chargement…'))
       )}
     </div>
+  )
+}
+
+/**
+ * A day typed as `JJ/MM/AAAA`. A native date input writes it in the order of the browser locale,
+ * so it only serves here as the calendar behind the button, and its text stays invisible.
+ */
+export function DateInput({
+  defaultValue = '',
+  onChange,
+  name,
+  min = '2000-01-01',
+  max,
+  readOnly,
+}: {
+  defaultValue?: string
+  /** An ISO day, or an empty string while the text is not a date. */
+  onChange?: (day: string) => void
+  name?: string
+  min?: string
+  max?: string
+  readOnly?: boolean
+}) {
+  const { en } = useLocale()
+  const [text, setText] = useState(numericDate(defaultValue))
+  const input = useRef<HTMLInputElement>(null)
+  const day = parseDate(text)
+  const error = !text
+    ? ''
+    : !day
+      ? en
+        ? 'Enter a date as DD/MM/YYYY.'
+        : 'Saisissez une date au format JJ/MM/AAAA.'
+      : day < min
+        ? (en ? 'Earliest date: ' : 'Date minimale : ') + numericDate(min)
+        : max && day > max
+          ? (en ? 'Latest date: ' : 'Date maximale : ') + numericDate(max)
+          : ''
+  useLayoutEffect(() => input.current?.setCustomValidity(error), [error])
+  function update(value: string) {
+    setText(value)
+    onChange?.(parseDate(value) ?? '')
+  }
+  return (
+    <span className="date-input">
+      <input
+        ref={input}
+        type="text"
+        inputMode="numeric"
+        autoComplete="off"
+        placeholder={en ? 'DD/MM/YYYY' : 'JJ/MM/AAAA'}
+        required
+        readOnly={readOnly}
+        value={text}
+        onChange={(e) => update(e.target.value)}
+        onBlur={() => day && setText(numericDate(day))}
+      />
+      {name && <input type="hidden" name={name} value={day ?? ''} />}
+      {!readOnly && (
+        <span className="calendar">
+          <Icon name="calendar" />
+          <input
+            type="date"
+            min={min}
+            max={max}
+            aria-label={en ? 'Open calendar' : 'Ouvrir le calendrier'}
+            value={day && !error ? day : ''}
+            onClick={(e) => e.currentTarget.showPicker?.()}
+            onChange={(e) => e.target.value && update(numericDate(e.target.value))}
+          />
+        </span>
+      )}
+    </span>
   )
 }
