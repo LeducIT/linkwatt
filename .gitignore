@@ -10,3 +10,5 @@ dist/
 .import.env
 linkwatt-history/
 historique_*.csv
+test-results/
+playwright-report/

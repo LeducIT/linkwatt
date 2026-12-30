@@ -3,7 +3,8 @@ import { addDays, dayBounds, parisClock, parisOffsetMinutes } from '../../domain
 import { pearson } from '../../domain/stats'
 import type { Bucket } from '../../domain/tariff'
 import { State, useLocale } from './common'
-import { clampStart, clock, hourly, readings, through, useData, type Summary } from './data'
+import { clampStart, hourly, readings, through, useData, type Summary } from './data'
+import { clock, hourTick } from './format'
 
 const colors: Record<Bucket, string> = {
   base: 'var(--green)',
@@ -227,8 +228,8 @@ export function Consumption({ summary: s }: { summary: Summary }) {
   if (day) {
     const x = (utc: number) => (utc - start) / (end - start)
     for (let t = start; t < end - 3600; t += 4 * 3600)
-      ticks.push({ x: x(t), text: clock(parisClock(t).minute).slice(0, 2) + 'h' })
-    ticks.push({ x: 1, text: '24h' })
+      ticks.push({ x: x(t), text: hourTick(Math.floor(parisClock(t).minute / 60)) })
+    ticks.push({ x: 1, text: hourTick(24) })
     const paths: { line: string; area: string }[] = []
     let segment = ''
     let first = 0
@@ -439,7 +440,7 @@ export function Heatmap({ summary: s }: { summary: Summary }) {
               <span />
               {Array.from({ length: 6 }, (_, i) => (
                 <span style={{ gridColumn: 'span 4' }} key={i}>
-                  {i * 4}h
+                  {hourTick(i * 4)}
                 </span>
               ))}
             </div>

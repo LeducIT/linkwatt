@@ -1,7 +1,15 @@
 import type { ReactNode } from 'react'
-import { createContext, useContext, useSyncExternalStore } from 'react'
+import {
+  createContext,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import type { Bucket } from '../../domain/tariff'
-import { format } from './data'
+import { format, numericDate, parseDate } from './format'
 
 export const Language = createContext(false)
 export function useLocale() {
@@ -83,6 +91,138 @@ export function State({ error, children }: { error?: boolean; children?: ReactNo
       ) : (
         (children ?? (en ? 'Loading…' : 'Chargement…'))
       )}
+    </div>
+  )
+}
+
+/**
+ * A real button that opens the native calendar popup while keeping `<input type="date">`
+ * out of the tab order and accessibility tree, so keyboard focus never enters invisible
+ * locale-ordered date segments.
+ */
+export function CalendarButton({
+  value,
+  min,
+  max,
+  onPick,
+  label,
+  children,
+}: {
+  value: string
+  min?: string
+  max?: string
+  onPick: (day: string) => void
+  label?: string
+  children: ReactNode
+}) {
+  const picker = useRef<HTMLInputElement>(null)
+  function open() {
+    const input = picker.current
+    if (!input) return
+    try {
+      if (typeof input.showPicker === 'function') {
+        input.showPicker()
+        return
+      }
+    } catch {
+      // Fall back if the browser refuses showPicker().
+    }
+    input.click()
+  }
+  return (
+    <span className="calendar">
+      <button type="button" aria-label={label} onClick={open}>
+        {children}
+      </button>
+      <input
+        ref={picker}
+        type="date"
+        tabIndex={-1}
+        aria-hidden="true"
+        min={min}
+        max={max}
+        value={value}
+        onChange={(e) => {
+          if (e.target.value && e.target.validity.valid) onPick(e.target.value)
+        }}
+      />
+    </span>
+  )
+}
+
+/**
+ * A day typed as `JJ/MM/AAAA`. A native date input writes it in the order of the browser locale,
+ * so it only serves here as the calendar behind the button, and its text stays invisible.
+ */
+export function DateInput({
+  label,
+  defaultValue = '',
+  onChange,
+  name,
+  min = '2000-01-01',
+  max,
+  readOnly,
+}: {
+  label: string
+  defaultValue?: string
+  /** An ISO day, or an empty string while the text is not a date. */
+  onChange?: (day: string) => void
+  name?: string
+  min?: string
+  max?: string
+  readOnly?: boolean
+}) {
+  const { en } = useLocale()
+  const id = useId()
+  const [text, setText] = useState(numericDate(defaultValue))
+  const input = useRef<HTMLInputElement>(null)
+  const day = parseDate(text)
+  const error = !text
+    ? ''
+    : !day
+      ? en
+        ? 'Enter a date as DD/MM/YYYY.'
+        : 'Saisissez une date au format JJ/MM/AAAA.'
+      : day < min
+        ? (en ? 'Earliest date: ' : 'Date minimale : ') + numericDate(min)
+        : max && day > max
+          ? (en ? 'Latest date: ' : 'Date maximale : ') + numericDate(max)
+          : ''
+  useLayoutEffect(() => input.current?.setCustomValidity(error), [error])
+  function update(value: string) {
+    setText(value)
+    onChange?.(parseDate(value) ?? '')
+  }
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <span className="date-input">
+        <input
+          id={id}
+          ref={input}
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder={en ? 'DD/MM/YYYY' : 'JJ/MM/AAAA'}
+          required
+          readOnly={readOnly}
+          value={text}
+          onChange={(e) => update(e.target.value)}
+          onBlur={() => day && setText(numericDate(day))}
+        />
+        {name && <input type="hidden" name={name} value={day ?? ''} />}
+        {!readOnly && (
+          <CalendarButton
+            min={min}
+            max={max}
+            value={day && !error ? day : ''}
+            label={`${en ? 'Open calendar' : 'Ouvrir le calendrier'} (${label})`}
+            onPick={(picked) => update(numericDate(picked))}
+          >
+            <Icon name="calendar" />
+          </CalendarButton>
+        )}
+      </span>
     </div>
   )
 }

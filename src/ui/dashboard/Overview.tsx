@@ -107,7 +107,7 @@ function Metrics({ summary: s }: { summary: Summary }) {
         value={s.baseloadW === null ? null : number(s.baseloadW, 0)}
         unit="W"
       >
-        {en ? 'Median · 1 am – 5 am' : 'Médiane · 1 h – 5 h'}
+        {en ? 'Median' : 'Médiane'} · 01:00 – 05:00
       </Metric>
     </div>
   )
@@ -240,8 +240,8 @@ function Insights({ summary: s }: { summary: Summary }) {
   if ((s.baseloadW ?? 0) >= 200)
     tips.push(
       en
-        ? 'High night baseload. Check which devices stay on between 1 am and 5 am.'
-        : 'Talon nocturne élevé. Vérifiez les appareils qui restent allumés entre 1 h et 5 h.',
+        ? 'High night baseload. Check which devices stay on between 01:00 and 05:00.'
+        : 'Talon nocturne élevé. Vérifiez les appareils qui restent allumés entre 01:00 et 05:00.',
     )
   if (data?.power.length)
     tips.push(

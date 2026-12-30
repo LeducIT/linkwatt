@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { parisToday } from '../../domain/dates'
 import { csv, readings } from './data'
-import { Icon, useLocale } from './common'
+import { DateInput, Icon, useLocale } from './common'
 
 export function Export({ from, to, close }: { from: string; to: string; close: () => void }) {
   const { en } = useLocale()
@@ -66,28 +66,19 @@ export function Export({ from, to, close }: { from: string; to: string; close: (
             </select>
           </label>
           <div className="fields">
-            <label>
-              {en ? 'From' : 'Du'}
-              <input
-                type="date"
-                required
-                min="2000-01-01"
-                max={parisToday()}
-                value={start}
-                onChange={(e) => setStart(e.target.value)}
-              />
-            </label>
-            <label>
-              {en ? 'Through' : 'Au'}
-              <input
-                type="date"
-                required
-                min={start}
-                max={parisToday()}
-                value={end}
-                onChange={(e) => setEnd(e.target.value)}
-              />
-            </label>
+            <DateInput
+              label={en ? 'From' : 'Du'}
+              max={parisToday()}
+              defaultValue={from}
+              onChange={setStart}
+            />
+            <DateInput
+              label={en ? 'Through' : 'Au'}
+              min={start || undefined}
+              max={parisToday()}
+              defaultValue={to}
+              onChange={setEnd}
+            />
           </div>
           <button className="primary">
             <Icon name="download" />

@@ -107,8 +107,7 @@ a {
 }
 button:active:not(:disabled),
 a:active,
-summary:active,
-.picker label:active {
+summary:active {
   opacity: 0.65;
 }
 button:disabled,
@@ -116,8 +115,7 @@ fieldset:disabled {
   opacity: 0.45;
   cursor: default;
 }
-:focus-visible,
-.picker label:focus-within {
+:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
@@ -296,37 +294,30 @@ p {
   font-size: 0.94rem;
   font-weight: 750;
 }
-.picker label {
+.calendar {
   position: relative;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  min-height: 48px;
-  flex: 1;
 }
-.picker label svg {
-  color: var(--muted);
-}
-.picker input {
+.calendar input {
   position: absolute;
   inset: 0;
   opacity: 0;
   width: 100%;
   height: 100%;
-  cursor: pointer;
+  pointer-events: none;
 }
-.picker input:focus-visible {
-  opacity: 1;
-  background: var(--surface);
-  text-align: center;
+.picker .calendar {
+  flex: 1;
+  min-width: 0;
 }
-.picker input::-webkit-calendar-picker-indicator {
-  position: absolute;
-  inset: 0;
+.picker .calendar button {
   width: 100%;
-  height: 100%;
-  cursor: pointer;
+  min-width: 0;
+  gap: 9px;
+  font-weight: inherit;
+}
+.picker .calendar svg {
+  color: var(--muted);
 }
 .card,
 dialog {
@@ -783,11 +774,13 @@ form [role='status']:not(:empty) {
   margin-top: 12px;
 }
 .fields {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.4rem), 1fr));
   gap: 15px;
 }
-form label {
+form label,
+.field {
   display: grid;
   gap: 7px;
   font-weight: 680;
@@ -805,8 +798,27 @@ select {
   font-size: 1rem;
   min-height: 48px;
 }
-input:read-only:not([type='time']) {
+input:read-only {
   background: var(--soft);
+}
+.date-input {
+  display: flex;
+  gap: 8px;
+}
+/* A whole date and its calendar button do not fit in half of a narrow form. */
+@container (max-width: 26.5rem) {
+  .fields .field:has(.date-input) {
+    grid-column: 1 / -1;
+  }
+}
+.date-input .calendar {
+  flex: none;
+}
+.date-input .calendar button {
+  width: 48px;
+  min-height: 48px;
+  border: 1px solid light-dark(#c6d5d0, #485f5b);
+  border-radius: 9px;
 }
 .range {
   align-items: flex-end;
@@ -874,7 +886,7 @@ input:read-only:not([type='time']) {
   .picker {
     width: auto;
   }
-  .picker label {
+  .picker .calendar button {
     padding: 0 12px;
     min-width: 154px;
   }
@@ -969,6 +981,11 @@ input:read-only:not([type='time']) {
   input,
   select {
     font-size: 16px;
+  }
+  /* Input text stays at 16px here while rem columns follow the browser's text size, so a date
+     always takes the full row. */
+  .fields .field:has(.date-input) {
+    grid-column: 1 / -1;
   }
 }
 @media (max-width: 375px) {

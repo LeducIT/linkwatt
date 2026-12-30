@@ -178,6 +178,174 @@ describe('contract save', () => {
   })
 })
 
+describe('dates and times', () => {
+  const type = (element: HTMLInputElement, value: string) =>
+    act(() => {
+      // React only sees a change made through the native setter.
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(element, value)
+      element.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  const paste = (element: HTMLInputElement, value: string) =>
+    // Mimic browser maxLength enforcement on paste so a length cap cannot hide truncation bugs.
+    type(element, element.maxLength >= 0 ? value.slice(0, element.maxLength) : value)
+  const field = (name: string) => find<HTMLInputElement>(`[name="${name}"]`)
+  const offPeak: DashboardSettings = {
+    ...settings,
+    tariffs: [
+      {
+        ...settings.tariffs[0],
+        kind: 'hphc',
+        prices: { hp: 0.2, hc: 0.15 },
+        offPeak: [{ start: 1320, end: 360 }],
+      },
+    ],
+    jobs: [{ dataset: 'daily', status: 'ok', lastSuccess: '2026-12-29T21:00:00Z' }],
+  }
+  const openSettings = async () => {
+    reply = (method, url) =>
+      method === 'GET' && url.startsWith('/api/settings') ? { body: offPeak } : respond(method, url)
+    await render('/app/settings')
+  }
+
+  it('shows 24-hour times and day-first dates, without native time or visible date text', async () => {
+    await openSettings()
+    expect([field('start').value, field('end').value]).toEqual(['22:00', '06:00'])
+    expect(document.querySelector('input[type="time"]')).toBeNull()
+    for (const native of document.querySelectorAll('input[type="date"]'))
+      expect(native.closest('.calendar')).not.toBeNull()
+    expect(find<HTMLInputElement>('.date-input input').value).toBe('01/01/2024')
+    expect(find('.contract select option').textContent).toBe('01/01/2024 · HP/HC · 6 kVA')
+    expect(find('.job p').textContent).toBe('29 déc. 2026, 22:00')
+  })
+
+  it('normalises typed off-peak hours and sends them as minutes', async () => {
+    await openSettings()
+    type(field('start'), '2330')
+    act(() => field('start').dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+    expect(field('start').value).toBe('23:30')
+    type(field('end'), '7h30')
+    await click(find('.contract .primary'))
+    expect(JSON.parse(sent('PATCH')[0].body!).tariff.offPeak).toEqual([{ start: 1410, end: 450 }])
+  })
+
+  it('does not save a 12-hour or impossible time, including pasted 12-hour values', async () => {
+    await openSettings()
+    expect(field('start').maxLength).toBe(-1)
+    expect(field('end').maxLength).toBe(-1)
+    for (const value of ['24:00', '10 PM', '10:00 PM', '06:00 AM']) {
+      paste(field('start'), value)
+      expect(field('start').value).toBe(value)
+      expect(field('start').checkValidity()).toBe(false)
+      await click(find('.contract .primary'))
+    }
+    expect(sent('PATCH')).toHaveLength(0)
+  })
+
+  it('keeps native date inputs out of the tab order behind keyboard-operable buttons', async () => {
+    const pickers: HTMLInputElement[] = []
+    const showPicker = function (this: HTMLInputElement) {
+      pickers.push(this)
+    }
+    const checkCalendars = (container: HTMLElement, count: number) => {
+      const inputs = [...container.querySelectorAll<HTMLInputElement>('.calendar input[type="date"]')]
+      const buttons = [...container.querySelectorAll<HTMLButtonElement>('.calendar button')]
+      expect(inputs).toHaveLength(count)
+      expect(buttons).toHaveLength(count)
+      for (let i = 0; i < count; i++) {
+        expect(inputs[i].tabIndex).toBe(-1)
+        expect(inputs[i].getAttribute('aria-hidden')).toBe('true')
+        expect(buttons[i].type).toBe('button')
+        expect(buttons[i].tabIndex).toBe(0)
+        inputs[i].showPicker = showPicker
+        act(() => buttons[i].click())
+        expect(pickers.at(-1)).toBe(inputs[i])
+      }
+    }
+
+    // Header date picker and CSV export dialog.
+    if (!HTMLDialogElement.prototype.showModal) {
+      HTMLDialogElement.prototype.showModal = function () {
+        this.setAttribute('open', '')
+      }
+    }
+    await render('/app')
+    checkCalendars(find('.picker'), 1)
+    await click(find('.tools .primary'))
+    checkCalendars(find('dialog'), 2)
+    expect(
+      [...find('dialog').querySelectorAll<HTMLInputElement>('.date-input input[type="text"]')].map(
+        (el) => el.labels?.[0]?.textContent,
+      ),
+    ).toEqual(['Du', 'Au'])
+
+    // Settings effective date picker (for a new version).
+    act(() => root?.unmount())
+    root = undefined
+    await openSettings()
+    const version = find('.contract select') as HTMLElement & { value: string }
+    act(() => {
+      version.value = ''
+      version.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    checkCalendars(find('.contract'), 1)
+    expect(
+      find<HTMLInputElement>('.contract .date-input input[type="text"]').labels?.[0]?.textContent,
+    ).toBe('Date d’effet')
+    expect(sent('PATCH')).toHaveLength(0)
+  })
+
+  it('takes a typed or picked effective date for a new version', async () => {
+    await openSettings()
+    const version = find('.contract select') as HTMLElement & { value: string }
+    act(() => {
+      version.value = ''
+      version.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const typed = () => find<HTMLInputElement>('.date-input input')
+    type(typed(), '31/02/2027')
+    expect(typed().validationMessage).toBe('Saisissez une date au format JJ/MM/AAAA.')
+    type(find('.calendar input'), '2027-02-01')
+    expect(typed().value).toBe('01/02/2027')
+    expect(field('validFrom').value).toBe('2027-02-01')
+    await click(find('.contract .primary'))
+    expect(JSON.parse(sent('PATCH')[0].body!).tariff.validFrom).toBe('2027-02-01')
+  })
+
+  it('validates export date bounds and requests valid ranges as ISO days', async () => {
+    if (!HTMLDialogElement.prototype.showModal) {
+      HTMLDialogElement.prototype.showModal = function () {
+        this.setAttribute('open', '')
+      }
+    }
+    await render('/app')
+    await click(find('.tools .primary'))
+    const [from, to] = [
+      ...find('dialog').querySelectorAll<HTMLInputElement>('.date-input input[type="text"]'),
+    ]
+    expect(from.value).toMatch(/^\d{2}\/\d{2}\/\d{4}$/)
+    expect(to.value).toMatch(/^\d{2}\/\d{2}\/\d{4}$/)
+
+    // Reversed range: "Au" rejects a day earlier than "Du".
+    type(from, '15/01/2024')
+    type(to, '10/01/2024')
+    expect(to.validationMessage).toBe('Date minimale : 15/01/2024')
+
+    // Future date: rejected by max={parisToday()}.
+    type(to, '31/12/2099')
+    expect(to.validationMessage).toMatch(/^Date maximale : \d{2}\/\d{2}\/\d{4}$/)
+
+    // Valid range: submits ISO days to /api/readings.
+    type(from, '05/01/2024')
+    type(to, '10/01/2024')
+    expect(from.checkValidity()).toBe(true)
+    expect(to.checkValidity()).toBe(true)
+    await click(find('dialog .primary'))
+    expect(requests.some((r) => r.url === '/api/readings?kind=days&from=2024-01-05&to=2024-01-10')).toBe(
+      true,
+    )
+  })
+})
+
 describe('layout and theme', () => {
   const header = () => [...find('header .wrap').children].map((el) => el.className || el.tagName)
   const panels = () => [...find('.panels').children].map((el) => el.classList[1])

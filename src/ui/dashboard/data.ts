@@ -4,7 +4,7 @@ import type { Anomalies } from '../../domain/anomalies'
 import type { IntervalCost } from '../../domain/cost'
 import type { DailyReading } from '../../domain/dashboard'
 import type { Interval } from '../../domain/intervals'
-import type { PeriodKind, PeriodSummary } from '../../domain/periods'
+import type { PeriodSummary } from '../../domain/periods'
 
 export type Summary = PeriodSummary & { intervals?: IntervalCost[] }
 
@@ -105,41 +105,4 @@ export function hourly(intervals: Interval[], from: string, to: string) {
     if (hours) hours[index] = (hours[index] ?? 0) + wh / 1000
   }
   return grid
-}
-
-export function format(en: boolean) {
-  const locale = en ? 'en-GB' : 'fr-FR'
-  const missing = en ? 'n/a' : 'n.\u00a0d.'
-  const number = (n: number | null | undefined, digits = 1, min = 0) =>
-    n == null
-      ? missing
-      : n.toLocaleString(locale, { maximumFractionDigits: digits, minimumFractionDigits: min })
-  function date(day: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }) {
-    const label = new Date(day + 'T12:00Z').toLocaleDateString(locale, {
-      timeZone: 'Europe/Paris',
-      ...options,
-    })
-    return label[0].toUpperCase() + label.slice(1)
-  }
-  function period(kind: PeriodKind, start: string) {
-    if (kind === 'week')
-      return (
-        date(start) +
-        ' – ' +
-        date(addDays(start, 6), { day: 'numeric', month: 'short', year: 'numeric' })
-      )
-    if (kind === 'year') return start.slice(0, 4)
-    return date(start, { day: kind === 'day' ? 'numeric' : undefined, month: 'long', year: 'numeric' })
-  }
-  return {
-    number,
-    date,
-    period,
-    eur: (n?: number | null) => (n == null ? missing : number(n, 2, 2) + ' €'),
-    kwh: (wh?: number | null) => (wh == null ? missing : number(wh / 1000, 2) + ' kWh'),
-  }
-}
-
-export function clock(minute: number) {
-  return [Math.floor(minute / 60), minute % 60].map((n) => String(n).padStart(2, '0')).join(':')
 }
