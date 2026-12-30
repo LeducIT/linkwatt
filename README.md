@@ -167,6 +167,16 @@ Migrations `0002` and `0003` only add tables, `0004` only adds columns to `day`,
 
 Configure `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` for your Cloudflare Access application (the Deploy to Cloudflare button prompts for both). The button also asks for the sync secrets, which can stay empty. Deploying this version replaces the version 1 cron trigger.
 
+### Continuous deployment from GitHub
+
+To deploy your own instance on every push to `main`, add three repository secrets under **Settings → Secrets and variables → Actions**:
+
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token that can edit Workers and D1.
+- `CLOUDFLARE_ACCOUNT_ID`: your Cloudflare account id.
+- `D1_DATABASE_ID`: the id of your D1 database named `linkwatt`.
+
+The workflow applies the D1 migrations and deploys the Worker. It does not set Worker secrets and keeps the existing ones, as well as a custom domain attached in the Cloudflare dashboard. See [docs/deploy.md](docs/deploy.md).
+
 ### Letting Bearer clients through Access
 
 An Access application on the whole hostname stops requests at Cloudflare's edge, so an MCP client or a home collector that only sends `Authorization: Bearer lw_...` never reaches the Worker. In Zero Trust, add a second self-hosted application for the same hostname, limited to the paths `mcp`, `api/mcp` and `api/ingest`, with a **Bypass** policy that includes **Everyone**.
