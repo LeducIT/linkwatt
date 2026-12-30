@@ -26,7 +26,7 @@ npm run build:site
 npm run test:e2e
 ```
 
-GitHub Actions runs these six commands on every pull request. The `npm test` tests run the Worker on workerd with a real local D1, through Miniflare. They never reach the network. `npm run test:e2e` checks the dashboard layout in headless Chromium against a mocked API; install the browser once with `npx playwright install chromium`.
+GitHub Actions runs these six commands on every pull request. The `npm test` tests run the Worker on workerd with a real local D1, through Miniflare. They never reach the network. `npm run test:e2e` checks the dashboard in headless Chromium, against a mocked API or the real Worker on an invented history; install the browser once with `npx playwright install chromium`.
 
 | Path                      | Content                                                                     |
 | ------------------------- | --------------------------------------------------------------------------- |
@@ -250,6 +250,19 @@ A tariff version applies from `valid_from` until the next one starts. A price ch
 Use `/app/settings` to add or correct a dated tariff, set weather coordinates and check sync status. The Access-only `PATCH /api/settings/dashboard` updates supplied fields only. After a tariff save the page calls `POST /api/settings/dashboard/refresh` in batches until all affected days are current. If interrupted, save the contract again to resume.
 
 The dashboard exports CSV for inclusive Paris dates. `GET /api/readings?kind=days&from=YYYY-MM-DD&to=YYYY-MM-DD` returns up to 366 days with Wh, completeness and mean temperature. Use `kind=intervals` for up to seven days of UTC starts, minutes and Wh. The browser joins longer ranges and keeps repeated autumn hours distinct in CSV. The heatmap adds their energy in one cell. The year view reads daily data only.
+
+### Incomplete data
+
+Enedis often has daily totals without a load curve, partial days or gaps. The dashboard shows what is known and says what is not:
+
+- One notice per page gives the days that are known, the date from which hourly detail exists and, when the collector knows it, why days are missing. It only announces more history while something is fetching it.
+- Bars tell apart days with their detail, days with only a total, partial days and missing days. Hatching means no reading, never a low value.
+- A day without a load curve shows the daily totals of its week. No total is ever split into hours, days or weeks.
+- `≥` marks a minimum: some days or hours are missing. **Estimation** marks a cost or a peak and off-peak split computed from a daily total, assuming an even use through the day. A figure can be both.
+- Uneven periods are compared on the days that are complete in both, or not at all.
+- Navigation goes from the first to the last stored day, all datasets included.
+
+`GET /api/availability` gives the same information as JSON: see [docs/api.md](docs/api.md#get-apiavailability).
 
 ## Database
 

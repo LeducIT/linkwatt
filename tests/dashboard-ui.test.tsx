@@ -2,8 +2,11 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Availability } from '../src/domain/availability'
 import type { DashboardSettings } from '../src/domain/dashboard'
+import { summarize } from '../src/domain/periods'
 import App from '../src/ui/dashboard/App'
+import { base, history as days } from './fixtures'
 
 const DARK = '(prefers-color-scheme: dark)'
 const WIDE = '(min-width: 740px)'
@@ -30,26 +33,33 @@ const settings: DashboardSettings = {
   ],
   jobs: [],
 }
-const cost = {
-  energyEur: null,
-  subscriptionEur: null,
-  totalEur: null,
-  lowerBound: false,
-  unpricedWh: 0,
-}
-const summary = {
+// A complete January of 1 kWh a day, after a December of 2 kWh a day.
+const summary = summarize(
+  'month',
+  '2024-01-01',
+  '2024-02-15',
+  days('2023-12-01', '2024-02-01', (date) => (date < '2024-01-01' ? 2000 : 1000), [base]),
+)
+const { cost, completeness } = summary
+const stored = { first: '2023-12-01', last: '2024-01-31', days: 31 }
+const none = { first: null, last: null, days: 0 }
+const missing = { recent: 0, pending: 0, retrying: 0, stopped: 0, tooOld: 0, noData: 0, unknown: 0 }
+const availability: Availability = {
   period: 'month',
   start: '2024-01-01',
   endExclusive: '2024-02-01',
-  totalWh: 1000,
-  avgDailyWh: null,
-  baseloadW: null,
-  maxPower: null,
-  cost,
-  buckets: {},
-  series: [],
-  completeness: { complete: false, splitEstimated: false, missingDays: 0, partialDays: 0 },
-  comparison: { previous: { totalWh: 2000, cost, avgDailyWh: null }, deltaWh: -1000, deltaEur: null },
+  first: '2023-12-01',
+  last: '2024-01-31',
+  stored: { energy: stored, loadCurve: none, maxPower: none, weather: none },
+  previous: '2023-12-31',
+  next: null,
+  wider: [],
+  tariffFrom: '2020-01-01',
+  collection: {
+    status: 'off',
+    failing: false,
+    missing: { energy: missing, loadCurve: missing, maxPower: missing },
+  },
 }
 
 type Reply = { status?: number; body: unknown }
@@ -61,8 +71,17 @@ function respond(method: string, url: string): Reply {
   if (url.startsWith('/api/settings')) return { body: method === 'POST' ? { refreshed: 0 } : settings }
   if (url.startsWith('/api/summary')) return { body: summary }
   if (url.startsWith('/api/forecast'))
-    return { body: { today: '2024-01-15', toDate: { cost }, projection: null } }
-  if (url.startsWith('/api/anomalies')) return { body: { energy: [], power: [] } }
+    return {
+      body: {
+        today: '2024-01-15',
+        toDate: { totalWh: null, cost, completeness },
+        recentDays: 0,
+        projection: null,
+      },
+    }
+  if (url.startsWith('/api/availability')) return { body: availability }
+  if (url.startsWith('/api/anomalies'))
+    return { body: { energy: [], power: [], checkedDays: { energy: 0, power: 0 } } }
   return { body: [] }
 }
 

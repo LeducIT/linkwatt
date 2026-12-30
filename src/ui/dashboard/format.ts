@@ -75,10 +75,21 @@ export function format(en: boolean) {
     if (kind === 'year') return start.slice(0, 4)
     return date(start, { day: kind === 'day' ? 'numeric' : undefined, month: 'long', year: 'numeric' })
   }
+  /** `12 jours`, or another noun given in the singular and the plural. */
+  const count = (n: number, one = en ? 'day' : 'jour', many = one + 's') =>
+    // French keeps the singular for 0, English does not.
+    `${number(n, 0)}\u00a0${n === 1 || (n === 0 && !en) ? one : many}`
   return {
     number,
     date,
     period,
+    count,
+    /** `3 mars 2026`, for sentences. */
+    fullDate: (day: string) => date(day, { day: 'numeric', month: 'long', year: 'numeric' }),
+    /** Minutes as `18 h` or `18 h 30`. */
+    duration: (minutes: number) =>
+      `${Math.floor(minutes / 60)}\u00a0h` +
+      (minutes % 60 ? `\u00a0${String(minutes % 60).padStart(2, '0')}` : ''),
     /** An instant, such as `30 déc. 2026, 06:00`, in Paris time. */
     dateTime: (at: string | number | Date) => instant.format(new Date(at)),
     eur: (n?: number | null) => (n == null ? missing : number(n, 2, 2) + ' €'),

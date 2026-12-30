@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { Availability } from '../../domain/availability'
 import { addDays, parisToday } from '../../domain/dates'
 import { periodKinds, periodRange, type PeriodKind } from '../../domain/periods'
 import { CalendarButton, Icon, Language, useLocale, useMedia } from './common'
-import { clampStart, through } from './data'
+import { api, clampStart, through, useData } from './data'
 import { Export } from './Export'
+import { latestReading } from './Notice'
 import { Overview } from './Overview'
 import { Settings } from './Settings'
 import './dashboard.css'
@@ -14,6 +16,8 @@ function Dashboard({ toggle }: { toggle: () => void }) {
   const today = parisToday()
   const [kind, setKind] = useState<PeriodKind>('month')
   const [date, setDate] = useState(addDays(today, -1))
+  /** The dashboard opened on older data than yesterday's. */
+  const [moved, setMoved] = useState(false)
   // Without an explicit choice, the theme keeps following the operating system.
   const osDark = useMedia('(prefers-color-scheme: dark)')
   const [theme, setTheme] = useState<string | undefined>(localStorage.theme)
@@ -22,6 +26,35 @@ function Dashboard({ toggle }: { toggle: () => void }) {
   const wide = useMedia('(min-width: 740px)')
   const [download, setDownload] = useState(false)
   const { start, endExclusive } = periodRange(kind, date)
+  // Named after the period, so that another day of the same one loads nothing.
+  const query = `period=${kind}&date=${clampStart(start)}`
+  const { data: found, error: unknown } = useData(settings ? null : query, (signal) =>
+    api<Availability>('availability?' + query, { signal }),
+  )
+  // The stored range holds for every period: it stays while the next one loads.
+  const [range, setRange] = useState<{ first: string | null; last: string | null }>()
+  const opened = useRef(false)
+  // Before painting, so that an empty recent period never shows before the latest data.
+  useLayoutEffect(() => {
+    if (!found) return
+    const { first, last } = found
+    setRange({ first, last })
+    // Yesterday is only a guess: open on the latest readings instead when they are older.
+    const latest = opened.current ? last : latestReading(found)
+    const day = latest !== null && date > latest ? latest : first !== null && date < first ? first : date
+    if (!opened.current && periodRange(kind, day).start !== start) setMoved(true)
+    opened.current = true
+    if (day !== date) setDate(day)
+  }, [found])
+  const first = range?.first ?? '2000-01-01'
+  const last = range?.last ?? today
+  const empty = range?.first === null
+  function show(kind: PeriodKind, date: string) {
+    opened.current = true
+    setMoved(false)
+    setKind(kind)
+    setDate(date)
+  }
   const names = en ? ['Day', 'Week', 'Month', 'Year'] : ['Jour', 'Semaine', 'Mois', 'Année']
   const title = settings ? (en ? 'Settings' : 'Réglages') : en ? 'My consumption' : 'Ma consommation'
   useEffect(() => {
@@ -91,28 +124,34 @@ function Dashboard({ toggle }: { toggle: () => void }) {
             <>
               <div className="segment periods">
                 {periodKinds.map((value, i) => (
-                  <button key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>
+                  <button key={value} aria-pressed={kind === value} onClick={() => show(value, date)}>
                     {names[i]}
                   </button>
                 ))}
               </div>
               <div className="picker">
                 <button
-                  disabled={start <= '2000-01-01'}
+                  disabled={empty || start <= first}
                   aria-label={en ? 'Previous period' : 'Période précédente'}
-                  onClick={() => setDate(addDays(start, -1))}
+                  onClick={() => show(kind, addDays(start, -1))}
                 >
                   <Icon name="prev" />
                 </button>
-                <CalendarButton min="2000-01-01" max={today} value={date} onPick={setDate}>
+                <CalendarButton
+                  min={first}
+                  max={last}
+                  value={date}
+                  disabled={empty}
+                  onPick={(day) => show(kind, day)}
+                >
                   <Icon name="calendar" />
                   <span className="sr-only">{en ? 'Choose date, ' : 'Choisir une date, '}</span>
                   {period(kind, start)}
                 </CalendarButton>
                 <button
-                  disabled={endExclusive > today}
+                  disabled={empty || endExclusive > last}
                   aria-label={en ? 'Next period' : 'Période suivante'}
-                  onClick={() => setDate(endExclusive)}
+                  onClick={() => show(kind, endExclusive)}
                 >
                   <Icon name="next" />
                 </button>
@@ -120,7 +159,18 @@ function Dashboard({ toggle }: { toggle: () => void }) {
             </>
           )}
         </div>
-        {settings ? <Settings /> : <Overview query={`period=${kind}&date=${date}`} />}
+        {settings ? (
+          <Settings />
+        ) : (
+          <Overview
+            kind={kind}
+            query={query}
+            found={found}
+            ready={found !== undefined || unknown === true}
+            moved={moved}
+            show={show}
+          />
+        )}
       </main>
       {download && (
         <Export from={clampStart(start)} to={through(endExclusive)} close={() => setDownload(false)} />

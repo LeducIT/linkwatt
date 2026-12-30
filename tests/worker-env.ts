@@ -40,7 +40,19 @@ export type OutboundHandler = (request: {
 export type StartWorkerOptions = {
   bindings?: Record<string, string>
   outboundHandler?: OutboundHandler
+  /** Stops the clock of the Worker at this instant. */
+  now?: string
 }
+
+/** Runs before the Worker. Only a date asked without argument is the current one. */
+const fixedClock = (now: string) => `{
+  const Real = Date, at = Real.parse(${JSON.stringify(now)})
+  globalThis.Date = class extends Real {
+    constructor(...args) { super(...(args.length ? args : [at])) }
+    static now() { return at }
+  }
+}
+`
 
 /** The real Worker on workerd with a real, empty D1 and static-asset routing from wrangler.jsonc. */
 export async function startWorker(options?: StartWorkerOptions) {
@@ -56,7 +68,8 @@ export async function startWorker(options?: StartWorkerOptions) {
 
   writeFileSync(join(assetsDir, 'app.html'), readFileSync('app.html'))
   const config = unstable_readConfig({ config: 'wrangler.jsonc' })
-  const script = await buildWorkerBundle(config.main!)
+  const bundle = await buildWorkerBundle(config.main!)
+  const script = options?.now ? fixedClock(options.now) + bundle : bundle
   const outbound: string[] = []
   const runWorkerFirst = Array.isArray(config.assets?.run_worker_first)
     ? config.assets.run_worker_first
