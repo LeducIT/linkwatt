@@ -98,9 +98,11 @@ export async function collectorCoverage(db: D1Database, now = new Date()): Promi
         islands(
           `SELECT 'daily' AS dataset, 'present' AS kind, date FROM day
              WHERE official_wh IS NOT NULL AND date >= ?1 AND date < ?3
-           UNION ALL SELECT 'load_curve', 'present', date FROM day
-             WHERE curve_rev = rollup_rev AND covered_minutes >= expected_minutes
-               AND date >= ?2 AND date < ?3
+           UNION ALL SELECT 'load_curve',
+             CASE WHEN curve_rev = rollup_rev AND covered_minutes >= expected_minutes
+               THEN 'present' ELSE 'partial' END,
+             date FROM day
+             WHERE (curve_rev > 0 OR covered_minutes > 0) AND date >= ?2 AND date < ?3
            UNION ALL SELECT 'max_power', 'present', date FROM max_power WHERE date >= ?1 AND date < ?3`,
         ),
       )
@@ -130,8 +132,8 @@ export async function collectorCoverage(db: D1Database, now = new Date()): Promi
     // Older calls all rank as "long ago".
     db
       .prepare(
-        `SELECT dataset, lane, max(created_at) AS at, max(date) AS date FROM conso_call
-         WHERE lane IS NOT NULL AND date >= ?1 GROUP BY dataset, lane`,
+        `SELECT DISTINCT dataset, lane, date FROM conso_call
+         WHERE lane IS NOT NULL AND date >= ?1`,
       )
       .bind(addDays(today, -90)),
     db
@@ -154,6 +156,7 @@ export async function collectorCoverage(db: D1Database, now = new Date()): Promi
     const from = historyStart(dataset, today)
     const marks = new Uint8Array(daysBetween(from, today))
     const empty = new Uint8Array(marks.length)
+    const partial = new Uint8Array(marks.length)
     const paint = (value: number, start: string, end: string, on = marks) => {
       const [first, last] = [daysBetween(from, start), daysBetween(from, end)]
       if (last > 0) on.fill(value, Math.max(0, first), last)
@@ -173,7 +176,10 @@ export async function collectorCoverage(db: D1Database, now = new Date()): Promi
         else if (index >= MAX_STALE_DAYS) paint(mark.waiting, date, addDays(date, 1))
       })
     }
-    for (const { first, last } of own(present)) paint(mark.present, first, addDays(last, 1))
+    for (const { kind, first, last } of own(present)) {
+      if (kind === 'present') paint(mark.present, first, addDays(last, 1))
+      else paint(1, first, addDays(last, 1), partial)
+    }
     const refused = own(written).filter((row) => row.kind === 'out_of_history')
     return {
       dataset,
@@ -186,6 +192,7 @@ export async function collectorCoverage(db: D1Database, now = new Date()): Promi
           .at(-1) ?? null,
       marks,
       empty,
+      partial,
     }
   })
 
@@ -241,17 +248,16 @@ function missingRanges(from: string, marks: Uint8Array): DayRange[] {
   return ranges
 }
 
-function lastCalls(
-  groups: { dataset: MeterDataset; lane: Lane; at: string; date: string }[],
-): LastCalls {
-  const last: LastCalls = { recent: {}, history: null, retry: null }
-  for (const { dataset, lane, at, date } of groups) {
-    if (lane !== 'recent') {
-      if (at > (last.history ?? '')) last.history = at
-    } else if (at > (last.recent[dataset] ?? '')) last.recent[dataset] = at
-    if (lane === 'retry' && date > (last.retry ?? '')) last.retry = date
+function lastCalls(groups: { dataset: MeterDataset; lane: Lane; date: string }[]): LastCalls {
+  const recent: Partial<Record<MeterDataset, string[]>> = {}
+  const history: string[] = []
+  let retry: string | null = null
+  for (const { dataset, lane, date } of groups) {
+    if (lane === 'recent') (recent[dataset] ??= []).push(date)
+    else history.push(date)
+    if (lane === 'retry' && date > (retry ?? '')) retry = date
   }
-  return last
+  return { recent, history, retry }
 }
 
 /** Among days whose rollup is late, those that the stored intervals cover completely. */

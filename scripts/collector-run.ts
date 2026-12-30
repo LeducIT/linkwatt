@@ -175,7 +175,9 @@ async function collect(config: Config, io: Network, log: Log, mask: boolean, wri
     if (call.end <= (tooOld.get(call.dataset) ?? '')) continue
     const after = await collectOne(call, config, instance, io.fetcher, log)
     if (after === 'stop') return
-    if (after === 'out_of_history') tooOld.set(call.dataset, call.start)
+    if (after === 'out_of_history' && call.start > (tooOld.get(call.dataset) ?? '')) {
+      tooOld.set(call.dataset, call.start)
+    }
   }
   log('ok')
 }
@@ -240,7 +242,9 @@ async function collectOne(
     await finish('error', 200, ['upstreamInvalid'])
   }
   const filled = chunks.filter((chunk) =>
-    chunk[dataset]?.grandeur.some((entry) => entry.points.some(({ v }) => v != null && v !== '')),
+    chunk[dataset]?.grandeur.some((entry) =>
+      entry.points.some(({ d, v }) => Boolean(d) && v != null && v !== '' && Number.isFinite(Number(v))),
+    ),
   )
   // An answer without a single value says the same as a refusal for lack of data.
   if (filled.length === 0) {

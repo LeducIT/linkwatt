@@ -77,12 +77,14 @@ export type DatasetDays = {
   marks: Uint8Array
   /** 1 for each of these days that was in an old range without data, even if due for a recheck. */
   empty: Uint8Array
+  /** 1 for each of these days that has some stored data, even if incomplete. */
+  partial?: Uint8Array
 }
 
-/** When each kind of call was last made: ISO instants for recent/history, Paris date for retry. */
+/** Paris dates on which each kind of call was made recently. */
 export type LastCalls = {
-  recent: Partial<Record<MeterDataset, string>>
-  history: string | null
+  recent: Partial<Record<MeterDataset, readonly string[]>>
+  history: readonly string[]
   retry: string | null
 }
 
@@ -142,7 +144,7 @@ function newestDay(
  * goes on below it. Data that lasted less than 3 months between two probes can be missed.
  */
 function backfillDay(days: DatasetDays): number {
-  const { dataset, marks, empty } = days
+  const { dataset, marks, empty, partial } = days
   const wanted = (state: number) => state === mark.wanted
   if (dataset !== 'load_curve') return newestDay(days, 0, wanted)
 
@@ -151,22 +153,22 @@ function backfillDay(days: DatasetDays): number {
   let reached = 0
   for (let day = marks.length - 1; day >= 0; day--) {
     const state = marks[day]
-    if (state !== mark.present && empty[day]) {
-      silent++
-      reached = day
-    } else if (state === mark.wanted) {
-      if (silent < SILENT_DAYS) return day
-    } else if (state === mark.planned) {
-      // A probe of this run: the next one goes further back.
-      reached = day
-    } else if (state !== mark.unavailable) {
-      // Stored, or answered in part. After a silence, this is what a probe found.
+    if (state === mark.present || partial?.[day]) {
+      // Stored, completely or in part. After a silence, this is what a probe found.
       if (silent >= SILENT_DAYS && marks[day + 1] === mark.wanted) {
         let last = day + 1
         while (last - day < CONSO_SPAN_DAYS[dataset] && marks[last + 1] === mark.wanted) last++
         return last
       }
       silent = 0
+    } else if (empty[day]) {
+      silent++
+      reached = day
+    } else if (state === mark.wanted) {
+      if (silent < SILENT_DAYS) return day
+    } else if (state !== mark.unavailable) {
+      // A probe of this run, or an unreported/failed probe without stored data: keep probing below.
+      reached = day
     }
   }
   // The oldest month is about to leave what Enedis keeps. Trying it would start over each time the
@@ -220,10 +222,16 @@ export function planCalls(
     return call
   }
 
+  const activeDays = [
+    ...new Set([...Object.values(last.recent).flatMap((dates) => dates ?? []), ...last.history]),
+  ].sort()
   const turns = [
-    ...recent.map((call) => ({ at: last.recent[call.dataset] ?? '', next: () => call })),
-    { at: last.history ?? '', next: nextHistory },
-  ].sort((a, b) => compare(a.at, b.at))
+    ...recent.map((call) => ({
+      ...turnRank(last.recent[call.dataset] ?? [], activeDays),
+      next: () => call,
+    })),
+    { ...turnRank(last.history, activeDays), next: nextHistory },
+  ].sort((a, b) => compare(a.last, b.last) || a.streak - b.streak)
 
   const plan: PlannedCall[] = []
   for (const turn of turns) {
@@ -236,6 +244,23 @@ export function planCalls(
     plan.push(call)
   }
   return plan.sort((a, b) => Number(b.lane === 'recent') - Number(a.lane === 'recent'))
+}
+
+/**
+ * Ranks a turn by its latest Paris date, breaking same-day ties by how many consecutive active
+ * collector days it ran up to that date. Independent of the order calls ran within a day.
+ */
+function turnRank(
+  dates: readonly string[],
+  activeDays: readonly string[],
+): { last: string; streak: number } {
+  if (dates.length === 0) return { last: '', streak: 0 }
+  const seen = new Set(dates)
+  let last = ''
+  for (const date of seen) if (date > last) last = date
+  let streak = 0
+  for (let i = activeDays.indexOf(last); i >= 0 && seen.has(activeDays[i]); i--) streak++
+  return { last, streak }
 }
 
 function compare(a: string, b: string): number {

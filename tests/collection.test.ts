@@ -5,7 +5,6 @@ import {
   mark,
   planCalls,
   type DatasetDays,
-  type LastCalls,
   type PlannedCall,
 } from '../src/domain/collection'
 import { addDays, daysBetween } from '../src/domain/dates'
@@ -18,7 +17,11 @@ class Simulation {
   today = START
   readonly present = new Map<MeterDataset, Set<string>>()
   readonly calls: (PlannedCall & { day: string })[] = []
-  private readonly last: LastCalls = { recent: {}, history: null, retry: null }
+  private readonly last: {
+    recent: Partial<Record<MeterDataset, string[]>>
+    history: string[]
+    retry: string | null
+  } = { recent: {}, history: [], retry: null }
   private readonly since = addDays(START, -1)
 
   constructor(readonly datasets: readonly MeterDataset[]) {
@@ -42,15 +45,14 @@ class Simulation {
       this.last,
       this.today,
     )
-    plan.forEach((call, index) => {
-      const at = `${this.today}T09:0${index}:00.000Z`
-      if (call.lane === 'recent') this.last.recent[call.dataset] = at
-      else this.last.history = at
+    for (const call of plan) {
+      if (call.lane === 'recent') (this.last.recent[call.dataset] ??= []).push(this.today)
+      else this.last.history.push(this.today)
       for (let day = call.start; day < call.end; day = addDays(day, 1)) {
         this.present.get(call.dataset)!.add(day)
       }
       this.calls.push({ ...call, day: this.today })
-    })
+    }
     this.today = addDays(this.today, 1)
     return plan
   }
@@ -86,9 +88,37 @@ describe('planCalls', () => {
     expect(done).toBeGreaterThan(0)
     // Four turns: three datasets and the history.
     expect(longest).toBeLessThanOrEqual(Math.ceil(4 / budget))
-    // The load curve needs one call a week of history, at least.
-    if (budget === 3) expect(done).toBeLessThan(200)
+    // The load curve needs one call a week of history, at least (~127 days at 3/4 history turns).
+    if (budget === 3) expect(done).toBeLessThan(140)
   })
+
+  it.each([
+    [meterDatasets, 3, 36],
+    [['daily', 'load_curve'] as const, 2, 32],
+  ])(
+    'shares turns fairly across %s with %i calls/day while running recent first',
+    (datasets, budget, expectedDays) => {
+      const simulation = new Simulation(datasets)
+      for (let day = 0; day < 48; day++) {
+        const plan = simulation.run(budget)
+        const firstHistory = plan.findIndex((call) => call.lane !== 'recent')
+        const lastRecent = plan.findLastIndex((call) => call.lane === 'recent')
+        if (firstHistory >= 0 && lastRecent >= 0) expect(lastRecent).toBeLessThan(firstHistory)
+      }
+      for (const dataset of datasets) {
+        const recentDays = new Set(
+          simulation.calls
+            .filter((call) => call.dataset === dataset && call.lane === 'recent')
+            .map((call) => call.day),
+        )
+        expect(recentDays.size).toBe(expectedDays)
+      }
+      const historyDays = new Set(
+        simulation.calls.filter((call) => call.lane !== 'recent').map((call) => call.day),
+      )
+      expect(historyDays.size).toBe(expectedDays)
+    },
+  )
 
   it('fills the history of a dataset from the newest day to the oldest, without asking twice', () => {
     const simulation = new Simulation(meterDatasets)
@@ -114,11 +144,11 @@ describe('planCalls', () => {
         marks: new Uint8Array(3),
         empty: new Uint8Array(3),
       }))
-    const recent: LastCalls['recent'] = {}
+    const recent: Partial<Record<MeterDataset, string[]>> = {}
     const first: string[] = []
     for (let day = 0; day < 6; day++) {
-      const [call] = planCalls(states(), 1, { recent, history: '9', retry: null }, START)
-      recent[call.dataset] = `2026-05-1${day}`
+      const [call] = planCalls(states(), 1, { recent, history: ['9'], retry: null }, START)
+      ;(recent[call.dataset] ??= []).push(`2026-05-1${day}`)
       first.push(call.dataset)
     }
     expect(first).toEqual([...meterDatasets, ...meterDatasets])
@@ -131,7 +161,8 @@ describe('planCalls', () => {
     const rank = { daily: 0, max_power: 1, load_curve: 2 }
     expect(order).toEqual(order.toSorted((a, b) => rank[a] - rank[b]))
     expect(new Set(order).size).toBe(3)
-    expect(simulation.missing('daily')).toBeLessThanOrEqual(1)
+    // At most the skipped day and the day that just started: no missing history remains.
+    expect(simulation.missing('daily')).toBeLessThanOrEqual(2)
   })
 
   /** A load curve alone, where the days of `empty` had no data and the others were never asked for. */
@@ -152,7 +183,7 @@ describe('planCalls', () => {
     return state
   }
   const asked = (state: DatasetDays, calls: number) =>
-    planCalls([state], calls, { recent: {}, history: null, retry: null }, START)
+    planCalls([state], calls, { recent: {}, history: [], retry: null }, START)
       .filter((call) => call.lane === 'backfill')
       .map(({ start, end }) => [daysBetween(state.from, start), daysBetween(state.from, end)])
   /** The newest days are stored, so no call is spent on them. */
@@ -185,6 +216,21 @@ describe('planCalls', () => {
     ])
   })
 
+  it('climbs above a probe that brought partial data, but not one that failed without data', () => {
+    const failedProbe = silent(400, [[349, 370]], [stored])
+    failedProbe.marks.fill(mark.waiting, 258, 265)
+    expect(asked(failedProbe, 1)).toEqual([[167, 174]])
+
+    const partialProbe = silent(400, [[349, 370]], [stored])
+    partialProbe.marks.fill(mark.waiting, 258, 265)
+    partialProbe.partial = new Uint8Array(400)
+    partialProbe.partial[264] = 1
+    expect(asked(partialProbe, 2)).toEqual([
+      [265, 272],
+      [251, 258],
+    ])
+  })
+
   it('stops above the data once a week is empty', () => {
     const found = silent(
       400,
@@ -202,7 +248,7 @@ describe('planCalls', () => {
 
   it('keeps fetching the recent days of a load curve without any history', () => {
     const state = silent(400, [[0, 393]])
-    const plan = planCalls([state], 3, { recent: {}, history: null, retry: null }, START)
+    const plan = planCalls([state], 3, { recent: {}, history: [], retry: null }, START)
     expect(plan).toEqual([
       { dataset: 'load_curve', lane: 'recent', start: addDays(START, -7), end: START },
     ])

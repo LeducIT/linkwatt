@@ -379,4 +379,46 @@ describe('history', () => {
     vi.setSystemTime(at('2026-05-13'))
     expect((await coverage()).next[0].lane).toBe('retry')
   })
+
+  it('gives history 3 out of 4 days with 3 datasets while still running recent calls first', async () => {
+    const { fetcher } = network()
+    for (let day = 0; day < 8; day++) {
+      vi.setSystemTime(at(addDays(TODAY, day)))
+      expect(await run(fetcher)).toBe(0)
+    }
+    const historyDays = await rows<{ date: string }>(
+      "SELECT DISTINCT date FROM conso_call WHERE lane <> 'recent'",
+    )
+    expect(historyDays).toHaveLength(6)
+    for (const dataset of ['daily', 'load_curve', 'max_power']) {
+      const recentDays = await rows<{ date: string }>(
+        `SELECT DISTINCT date FROM conso_call WHERE lane = 'recent' AND dataset = '${dataset}'`,
+      )
+      expect(recentDays).toHaveLength(6)
+    }
+  })
+
+  it('does not climb above a probe that failed without storing data', async () => {
+    await saveSyncSettings(db, { datasets: ['load_curve'] })
+    const first = addDays(TODAY, -40)
+    await store('load_curve', first, TODAY)
+    // 3 silent weeks immediately before `first`: puts backfill into 3-month probing mode.
+    await db
+      .prepare(
+        `INSERT INTO conso_unavailable (dataset, reason, start, end_exclusive, recheck_on)
+         VALUES ('load_curve', 'no_data', ?1, ?2, ?3)`,
+      )
+      .bind(addDays(first, -21), first, addDays(TODAY, 90))
+      .run()
+    // First probe fails with 500, leaving those days waiting for the rest of the day without data.
+    const probeEnd = addDays(first, -21 - 84)
+    const failing = network({
+      conso: ({ end }) => (end === probeEnd ? enedis(500, { error: 'server_error' }) : undefined),
+    })
+    expect(await run(failing.fetcher)).toBe(1)
+    // Same-day manual re-run must keep probing 3 months further back, not climb above the failed probe.
+    const next = (await coverage()).next
+    expect(next[0].lane).toBe('backfill')
+    expect(next[0].end).toBe(addDays(probeEnd, -91))
+  })
 })
