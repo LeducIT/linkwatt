@@ -37,7 +37,7 @@ Wrangler prints the account id and the database id, so the workflow passes its o
 
 ### What a deployment keeps
 
-- **Worker secrets** (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `CONSO_API_TOKEN`, `CONSO_PRM`, `WEATHER_LAT`, `WEATHER_LON`): the workflow never sets them, and `wrangler deploy` keeps them. Set each one once with `npx wrangler secret put NAME`.
+- **Worker secrets** (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `CONSO_API_TOKEN`, `CONSO_PRM`, `WEATHER_LAT`, `WEATHER_LON`): the workflow never sets them, and `wrangler deploy` keeps them. Set each one once with `npx wrangler secret put NAME`. `CONSO_API_TOKEN` and `CONSO_PRM` are only for the Worker's own calls to Conso API: leave them out if [GitHub Actions collects the data](../README.md#daily-sync).
 - **Plain variables** added in the Cloudflare dashboard are **not** kept. Use secrets instead.
 - **Custom domain:** attach it in the Cloudflare dashboard, under the Worker's **Settings → Domains & Routes**. `wrangler.jsonc` has no `routes` key, so a deployment leaves the domain attached. Do not add one for your own domain.
 

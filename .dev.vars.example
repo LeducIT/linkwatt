@@ -2,7 +2,8 @@
 ACCESS_TEAM_DOMAIN=
 ACCESS_AUD=
 
-# Daily sync. Leave empty locally: a real token would spend the 3 calls per day
+# The Worker's own daily sync. Not needed when GitHub Actions collects the data, as the
+# README recommends. Leave empty locally: a real token would spend the 3 calls per day
 # that Conso API allows for your meter.
 CONSO_API_TOKEN=
 CONSO_PRM=

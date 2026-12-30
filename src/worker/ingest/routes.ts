@@ -1,10 +1,15 @@
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import * as z from 'zod'
+import { callResults, CONSO_SPAN_DAYS, historyStart, lanes } from '../../domain/collection'
+import { daysBetween, isValidIsoDate, parisToday } from '../../domain/dates'
 import { meterFingerprint, METER_HEADER } from '../../domain/meter'
-import { TooManyPointsError } from '../../domain/readings'
+import { meterDatasets, TooManyPointsError } from '../../domain/readings'
 import type { AppEnv } from '../auth/middleware'
 import { isJsonContentType } from '../auth/routes'
-import { claimMeter, OTHER_METER } from '../sync/meter'
+import { closeForCollector, collectorCoverage, reserveForCollector } from '../sync/collector'
+import { claimMeter, matchesMeter, OTHER_METER } from '../sync/meter'
+import { loadSyncSettings } from '../sync/settings'
 import { describe, ingest } from './index'
 import { bundleSource, MAX_BUNDLE_POINTS, type IngestSource } from './source'
 
@@ -13,6 +18,33 @@ export const MAX_PUSH_BYTES = 64 * 1024
 
 const tooLarge = {
   error: `Lot trop volumineux (maximum ${MAX_BUNDLE_POINTS} points et ${MAX_PUSH_BYTES / 1024} Kio)`,
+}
+
+const FINGERPRINT = /^[0-9a-f]{64}$/
+
+const day = z.string().refine(isValidIsoDate)
+const reservation = z
+  .strictObject({ dataset: z.enum(meterDatasets), start: day, end: day, lane: z.enum(lanes) })
+  .refine(({ dataset, start, end }) => {
+    const length = daysBetween(start, end)
+    return length >= 1 && length <= CONSO_SPAN_DAYS[dataset]
+  })
+const outcome = z.strictObject({
+  id: z.uuid(),
+  result: z.enum(callResults),
+  /** HTTP status of Conso API, 0 without an answer. */
+  status: z.int().min(0).max(599),
+})
+
+/**
+ * The meter of a collector, or the refusal to send. These endpoints answer with fixed codes:
+ * the collector writes to logs that can be public.
+ */
+async function collectorMeter(c: Context<AppEnv>, accepts: typeof claimMeter): Promise<Response | null> {
+  const fingerprint = c.req.header(METER_HEADER)?.trim().toLowerCase() ?? ''
+  if (!FINGERPRINT.test(fingerprint)) return c.json({ error: 'invalid_meter' }, 400)
+  const matches = await accepts(c.env.DB, fingerprint, c.env.CONSO_PRM?.trim())
+  return matches ? null : c.json({ error: 'other_meter' }, 409)
 }
 
 /**
@@ -27,7 +59,7 @@ async function metersOf(
   const meters = new Set<string>()
   const fingerprint = header?.trim().toLowerCase()
   if (fingerprint) {
-    if (!/^[0-9a-f]{64}$/.test(fingerprint)) {
+    if (!FINGERPRINT.test(fingerprint)) {
       return { error: `En-tête ${METER_HEADER} invalide : empreinte SHA-256 attendue` }
     }
     meters.add(fingerprint)
@@ -41,8 +73,43 @@ async function metersOf(
   return { meters: [...meters] }
 }
 
-/** `authMiddleware` requires Access or a `push` token for `POST /api/ingest/*`. */
+/** `authMiddleware` requires Access or a `push` token for each of them. */
 export function registerIngestRoutes(app: Hono<AppEnv>): void {
+  app.get('/api/ingest/coverage', async (c) => {
+    const refused = await collectorMeter(c, matchesMeter)
+    return refused ?? c.json(await collectorCoverage(c.env.DB))
+  })
+
+  const smallBody = bodyLimit({
+    maxSize: 1024,
+    onError: (c) => c.json({ error: 'invalid_request' }, 413),
+  })
+
+  app.post('/api/ingest/reserve', smallBody, async (c) => {
+    const parsed = reservation.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: 'invalid_request' }, 400)
+    const call = parsed.data
+    const today = parisToday()
+    if (call.end > today || call.start < historyStart(call.dataset, today)) {
+      return c.json({ error: 'invalid_range' }, 400)
+    }
+    const refused = await collectorMeter(c, claimMeter)
+    if (refused) return refused
+    const { datasets } = await loadSyncSettings(c.env.DB)
+    if (!datasets.includes(call.dataset)) return c.json({ error: 'dataset_disabled' }, 409)
+    const reserved = await reserveForCollector(c.env.DB, call)
+    return 'id' in reserved ? c.json(reserved, 201) : c.json({ error: reserved.refused }, 409)
+  })
+
+  app.post('/api/ingest/outcome', smallBody, async (c) => {
+    const parsed = outcome.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: 'invalid_request' }, 400)
+    const refused = await collectorMeter(c, matchesMeter)
+    if (refused) return refused
+    const closed = await closeForCollector(c.env.DB, parsed.data)
+    return closed ? c.json({ ok: true }) : c.json({ error: 'unknown_call' }, 409)
+  })
+
   app.post(
     '/api/ingest/push',
     bodyLimit({ maxSize: MAX_PUSH_BYTES, onError: (c) => c.json(tooLarge, 413) }),

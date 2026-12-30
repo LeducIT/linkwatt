@@ -1,5 +1,5 @@
-import { parisExactUniqueUtc, parisToUtc, parisTransitionEndUtc } from './dates'
-import { energyWh, type LoadPoint, type LoadSlot } from './parse'
+import { parisExactUniqueUtc, parisToUtc, parisTransitionEndUtc } from './dates.ts'
+import { energyWh, type LoadPoint, type LoadSlot } from './parse.ts'
 
 /** Energy used from `startUtc` (Unix seconds) for `minutes`. */
 export type Interval = { startUtc: number; minutes: number; wh: number }

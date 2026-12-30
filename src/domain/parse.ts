@@ -1,4 +1,4 @@
-import { compareDates, parseEnedisStamp, stepMinutes } from './dates'
+import { compareDates, parseEnedisStamp, stepMinutes } from './dates.ts'
 
 export type DailyPoint = { date: string; wh: number }
 export type LoadPoint = {

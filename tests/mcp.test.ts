@@ -6,6 +6,7 @@ import { createApiToken } from '../src/worker/auth/tokens'
 import { ingest } from '../src/worker/ingest'
 import { MAX_MCP_BYTES } from '../src/worker/mcp/routes'
 import { MAX_CURVE_POINTS, MAX_POWER_DAYS, tools } from '../src/worker/mcp/tools'
+import { saveSyncSettings } from '../src/worker/sync/settings'
 import { curve } from './fixtures'
 import { migrate, startWorker } from './worker-env'
 
@@ -43,6 +44,8 @@ beforeEach(() =>
     'DELETE FROM max_power',
     'DELETE FROM tempo',
     'DELETE FROM tariff',
+    'DELETE FROM settings',
+    'DELETE FROM api_budget',
     'DELETE FROM sync_job_day',
     "UPDATE sync_job SET status = 'idle', last_error = NULL, blocked_until = NULL, blocked_reason = NULL",
   ),
@@ -493,6 +496,56 @@ describe('tools/call', () => {
     })
     expect(status.gaps.days).toHaveLength(14 * 3)
     expect(JSON.stringify(status)).not.toMatch(/raw|CONSO/)
+  })
+
+  it('get_sync_status reflects collector budget and paused state', async () => {
+    const seen = new Date().toISOString()
+    await db
+      .prepare("INSERT INTO settings (key, value) VALUES ('collector_last_seen', ?1)")
+      .bind(seen)
+      .run()
+    await db
+      .prepare("INSERT INTO api_budget (service, date, used) VALUES ('conso', ?1, 3)")
+      .bind(parisToday())
+      .run()
+
+    // Recommended collector setup: Worker paused, collector active.
+    await saveSyncSettings(db, { consoDailyBudget: 0, collectorDailyBudget: 3 })
+    expect(await call('get_sync_status')).toMatchObject({
+      automaticSync: true,
+      providerCallsToday: { used: 3, limit: 3 },
+    })
+
+    // Both paused while collect.yml still pings coverage.
+    await saveSyncSettings(db, { consoDailyBudget: 0, collectorDailyBudget: 0 })
+    expect(await call('get_sync_status')).toMatchObject({
+      automaticSync: false,
+      providerCallsToday: { used: 3, limit: 0 },
+    })
+
+    // Collector active alongside a lower or higher Worker budget uses the larger limit.
+    await saveSyncSettings(db, { consoDailyBudget: 2, collectorDailyBudget: 3 })
+    expect(await call('get_sync_status')).toMatchObject({
+      automaticSync: true,
+      providerCallsToday: { used: 3, limit: 3 },
+    })
+    await saveSyncSettings(db, { consoDailyBudget: 3, collectorDailyBudget: 1 })
+    expect(await call('get_sync_status')).toMatchObject({
+      automaticSync: true,
+      providerCallsToday: { used: 3, limit: 3 },
+    })
+
+    // Silent collector does not count as automatic sync even when its budget is non-zero.
+    await saveSyncSettings(db, { consoDailyBudget: 0, collectorDailyBudget: 3 })
+    await db
+      .prepare(
+        "UPDATE settings SET value = '2020-01-01T00:00:00.000Z' WHERE key = 'collector_last_seen'",
+      )
+      .run()
+    expect(await call('get_sync_status')).toMatchObject({
+      automaticSync: false,
+      providerCallsToday: { used: 3, limit: 0 },
+    })
   })
 
   it('get_tariff returns the version of a date', async () => {

@@ -23,3 +23,17 @@ export async function claimMeter(
   ])
   return stored.results[0]?.value === fingerprint
 }
+
+/** Like `claimMeter()`, but only reads: an instance without data matches any meter. */
+export async function matchesMeter(
+  db: D1Database,
+  fingerprint: string,
+  configuredPrm?: string,
+): Promise<boolean> {
+  if (configuredPrm && (await meterFingerprint(configuredPrm)) !== fingerprint) return false
+  const stored = await db
+    .prepare('SELECT value FROM settings WHERE key = ?1')
+    .bind(KEY)
+    .first<string>('value')
+  return stored === null || stored === fingerprint
+}
