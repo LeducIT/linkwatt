@@ -972,7 +972,8 @@ th:first-child {
 .instalment .field {
   grid-column: 1 / -1;
 }
-@container (min-width: 35rem) {
+/* Keep rows stacked until the list has room in both rem (large text) and px (16px inputs below 520px). */
+@container (min-width: 35rem) and (min-width: 520px) {
   .instalment {
     grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 1fr) auto;
   }

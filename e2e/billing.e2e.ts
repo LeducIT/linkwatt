@@ -157,21 +157,62 @@ test('billing settings layout, spacing and generator isolation', async ({ page }
   expect(confirmBox.y - (saveBoxAfter.y + saveBoxAfter.height)).toBeGreaterThanOrEqual(8)
   await billing.getByRole('button', { name: 'Annuler' }).click()
 
-  // Large text (24px browser default font size) never overflows #billing or the document.
+  // Small text (13px browser default) and large text (24px) never overflow or clip date/instalment inputs.
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Page.enable')
+  const checkLayout = async (label: string, widths: number[], stackedBelow?: number) => {
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.evaluate(() => document.fonts.ready)
+      const result = await page.evaluate(
+        (mustStack) => {
+          const clipped = [
+            ...document.querySelectorAll<HTMLInputElement>(
+              '#billing .date-input input[type="text"], #billing .instalment input:not([type="date"])',
+            ),
+          ]
+            .filter((input) => input.scrollWidth > input.clientWidth)
+            .map((input) => ({
+              label: input.labels?.[0]?.textContent?.trim() ?? input.name,
+              value: input.value,
+              clientWidth: input.clientWidth,
+              scrollWidth: input.scrollWidth,
+            }))
+          const row = document.querySelector('#billing .instalment')!
+          const dateField = row.querySelector('.field')!
+          const stacked =
+            Math.abs(dateField.getBoundingClientRect().width - row.getBoundingClientRect().width) <= 1
+          return {
+            doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            card:
+              document.querySelector('#billing')!.scrollWidth -
+              document.querySelector('#billing')!.clientWidth,
+            clipped,
+            stackedOk: !mustStack || stacked,
+          }
+        },
+        stackedBelow !== undefined && width < stackedBelow,
+      )
+      expect(result, `layout issue at ${width}px with ${label}`).toEqual({
+        doc: 0,
+        card: 0,
+        clipped: [],
+        stackedOk: true,
+      })
+    }
+  }
+
+  await cdp.send('Page.setFontSizes', { fontSizes: { standard: 13, fixed: 13 } })
+  await expect(page.locator('html')).toHaveCSS('font-size', '11.375px')
+  await checkLayout('13px default text', [360, 470, 519, 520, 640, 1280], 520)
+
+  await cdp.send('Page.setFontSizes', { fontSizes: { standard: 16, fixed: 16 } })
+  await expect(page.locator('html')).toHaveCSS('font-size', '14px')
+  await checkLayout('16px default text', [360, 470, 519, 640, 1280], 520)
+
   await cdp.send('Page.setFontSizes', { fontSizes: { standard: 24, fixed: 24 } })
   await expect(page.locator('html')).toHaveCSS('font-size', '21px')
-  for (const width of [360, 640, 740, 1280]) {
-    await page.setViewportSize({ width, height: 900 })
-    const overflow = await page.evaluate(() => ({
-      doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      card:
-        document.querySelector('#billing')!.scrollWidth -
-        document.querySelector('#billing')!.clientWidth,
-    }))
-    expect(overflow, `overflow at ${width}px with 24px default text`).toEqual({ doc: 0, card: 0 })
-  }
+  await checkLayout('24px default text', [360, 470, 519, 640, 740, 1280], 741)
 
   // Invalid scratch values in the generator do not block submitting a valid plan.
   await billing.getByLabel('Première échéance', { exact: true }).fill('99/99/2026')
