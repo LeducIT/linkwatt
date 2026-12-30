@@ -147,14 +147,12 @@ function Contract({ initial }: { initial: Tariff[] }) {
             </label>
           )}
           <div className="fields" key={version}>
-            <label>
-              {en ? 'Effective from' : 'Date d’effet'}
-              <DateInput
-                name="validFrom"
-                readOnly={!!existing}
-                defaultValue={version || (!tariffs.length ? parisToday() : '')}
-              />
-            </label>
+            <DateInput
+              label={en ? 'Effective from' : 'Date d’effet'}
+              name="validFrom"
+              readOnly={!!existing}
+              defaultValue={version || (!tariffs.length ? parisToday() : '')}
+            />
             <label>
               {en ? 'Tariff' : 'Option tarifaire'}
               <select value={kind} onChange={(e) => setKind(e.target.value as TariffKind)}>
@@ -217,7 +215,6 @@ function Contract({ initial }: { initial: Tariff[] }) {
                         placeholder="HH:MM"
                         title="HH:MM (00:00 – 23:59)"
                         pattern={clockPattern}
-                        maxLength={5}
                         required
                         name={field}
                         value={range[field]}

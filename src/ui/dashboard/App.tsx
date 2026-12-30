@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { addDays, parisToday } from '../../domain/dates'
 import { periodKinds, periodRange, type PeriodKind } from '../../domain/periods'
-import { Icon, Language, useLocale, useMedia } from './common'
+import { CalendarButton, Icon, Language, useLocale, useMedia } from './common'
 import { clampStart, through } from './data'
 import { Export } from './Export'
 import { Overview } from './Overview'
@@ -21,7 +21,6 @@ function Dashboard({ toggle }: { toggle: () => void }) {
   // Same breakpoint as dashboard.css. The DOM follows the visual order at every width.
   const wide = useMedia('(min-width: 740px)')
   const [download, setDownload] = useState(false)
-  const picker = useRef<HTMLInputElement>(null)
   const { start, endExclusive } = periodRange(kind, date)
   const names = en ? ['Day', 'Week', 'Month', 'Year'] : ['Jour', 'Semaine', 'Mois', 'Année']
   const title = settings ? (en ? 'Settings' : 'Réglages') : en ? 'My consumption' : 'Ma consommation'
@@ -105,22 +104,11 @@ function Dashboard({ toggle }: { toggle: () => void }) {
                 >
                   <Icon name="prev" />
                 </button>
-                <label>
+                <CalendarButton min="2000-01-01" max={today} value={date} onPick={setDate}>
                   <Icon name="calendar" />
+                  <span className="sr-only">{en ? 'Choose date, ' : 'Choisir une date, '}</span>
                   {period(kind, start)}
-                  <input
-                    ref={picker}
-                    type="date"
-                    min="2000-01-01"
-                    max={today}
-                    aria-label={en ? 'Choose date' : 'Choisir une date'}
-                    value={date}
-                    onClick={() => picker.current?.showPicker?.()}
-                    onChange={(e) => {
-                      if (e.target.value && e.target.validity.valid) setDate(e.target.value)
-                    }}
-                  />
-                </label>
+                </CalendarButton>
                 <button
                   disabled={endExclusive > today}
                   aria-label={en ? 'Next period' : 'Période suivante'}

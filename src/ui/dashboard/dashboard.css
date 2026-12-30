@@ -107,8 +107,7 @@ a {
 }
 button:active:not(:disabled),
 a:active,
-summary:active,
-.picker label:active {
+summary:active {
   opacity: 0.65;
 }
 button:disabled,
@@ -116,9 +115,7 @@ fieldset:disabled {
   opacity: 0.45;
   cursor: default;
 }
-:focus-visible,
-.picker label:focus-within,
-.calendar:focus-within {
+:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
@@ -297,34 +294,30 @@ p {
   font-size: 0.94rem;
   font-weight: 750;
 }
-.picker label {
+.calendar {
   position: relative;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  min-height: 48px;
-  flex: 1;
 }
-.picker label svg {
-  color: var(--muted);
-}
-.picker input,
 .calendar input {
   position: absolute;
   inset: 0;
   opacity: 0;
   width: 100%;
   height: 100%;
-  cursor: pointer;
+  pointer-events: none;
 }
-.picker input::-webkit-calendar-picker-indicator,
-.calendar input::-webkit-calendar-picker-indicator {
-  position: absolute;
-  inset: 0;
+.picker .calendar {
+  flex: 1;
+  min-width: 0;
+}
+.picker .calendar button {
   width: 100%;
-  height: 100%;
-  cursor: pointer;
+  min-width: 0;
+  gap: 9px;
+  font-weight: inherit;
+}
+.picker .calendar svg {
+  color: var(--muted);
 }
 .card,
 dialog {
@@ -786,7 +779,8 @@ form [role='status']:not(:empty) {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.4rem), 1fr));
   gap: 15px;
 }
-form label {
+form label,
+.field {
   display: grid;
   gap: 7px;
   font-weight: 680;
@@ -813,15 +807,14 @@ input:read-only {
 }
 /* A whole date and its calendar button do not fit in half of a narrow form. */
 @container (max-width: 22.9rem) {
-  .fields label:has(.date-input) {
+  .fields .field:has(.date-input) {
     grid-column: 1 / -1;
   }
 }
-.calendar {
-  position: relative;
-  display: grid;
-  place-items: center;
+.date-input .calendar {
   flex: none;
+}
+.date-input .calendar button {
   width: 48px;
   min-height: 48px;
   border: 1px solid light-dark(#c6d5d0, #485f5b);
@@ -893,7 +886,7 @@ input:read-only {
   .picker {
     width: auto;
   }
-  .picker label {
+  .picker .calendar button {
     padding: 0 12px;
     min-width: 154px;
   }

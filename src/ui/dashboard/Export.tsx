@@ -66,19 +66,19 @@ export function Export({ from, to, close }: { from: string; to: string; close: (
             </select>
           </label>
           <div className="fields">
-            <label>
-              {en ? 'From' : 'Du'}
-              <DateInput max={parisToday()} defaultValue={from} onChange={setStart} />
-            </label>
-            <label>
-              {en ? 'Through' : 'Au'}
-              <DateInput
-                min={start || undefined}
-                max={parisToday()}
-                defaultValue={to}
-                onChange={setEnd}
-              />
-            </label>
+            <DateInput
+              label={en ? 'From' : 'Du'}
+              max={parisToday()}
+              defaultValue={from}
+              onChange={setStart}
+            />
+            <DateInput
+              label={en ? 'Through' : 'Au'}
+              min={start || undefined}
+              max={parisToday()}
+              defaultValue={to}
+              onChange={setEnd}
+            />
           </div>
           <button className="primary">
             <Icon name="download" />

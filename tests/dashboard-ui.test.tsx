@@ -185,6 +185,9 @@ describe('dates and times', () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(element, value)
       element.dispatchEvent(new Event('input', { bubbles: true }))
     })
+  const paste = (element: HTMLInputElement, value: string) =>
+    // Mimic browser maxLength enforcement on paste so a length cap cannot hide truncation bugs.
+    type(element, element.maxLength >= 0 ? value.slice(0, element.maxLength) : value)
   const field = (name: string) => find<HTMLInputElement>(`[name="${name}"]`)
   const offPeak: DashboardSettings = {
     ...settings,
@@ -225,12 +228,69 @@ describe('dates and times', () => {
     expect(JSON.parse(sent('PATCH')[0].body!).tariff.offPeak).toEqual([{ start: 1410, end: 450 }])
   })
 
-  it('does not save a 12-hour or impossible time', async () => {
+  it('does not save a 12-hour or impossible time, including pasted 12-hour values', async () => {
     await openSettings()
-    for (const value of ['24:00', '10 PM']) {
-      type(field('start'), value)
+    expect(field('start').maxLength).toBe(-1)
+    expect(field('end').maxLength).toBe(-1)
+    for (const value of ['24:00', '10 PM', '10:00 PM', '06:00 AM']) {
+      paste(field('start'), value)
+      expect(field('start').value).toBe(value)
+      expect(field('start').checkValidity()).toBe(false)
       await click(find('.contract .primary'))
     }
+    expect(sent('PATCH')).toHaveLength(0)
+  })
+
+  it('keeps native date inputs out of the tab order behind keyboard-operable buttons', async () => {
+    const pickers: HTMLInputElement[] = []
+    const showPicker = function (this: HTMLInputElement) {
+      pickers.push(this)
+    }
+    const checkCalendars = (container: HTMLElement, count: number) => {
+      const inputs = [...container.querySelectorAll<HTMLInputElement>('.calendar input[type="date"]')]
+      const buttons = [...container.querySelectorAll<HTMLButtonElement>('.calendar button')]
+      expect(inputs).toHaveLength(count)
+      expect(buttons).toHaveLength(count)
+      for (let i = 0; i < count; i++) {
+        expect(inputs[i].tabIndex).toBe(-1)
+        expect(inputs[i].getAttribute('aria-hidden')).toBe('true')
+        expect(buttons[i].type).toBe('button')
+        expect(buttons[i].tabIndex).toBe(0)
+        inputs[i].showPicker = showPicker
+        act(() => buttons[i].click())
+        expect(pickers.at(-1)).toBe(inputs[i])
+      }
+    }
+
+    // Header date picker and CSV export dialog.
+    if (!HTMLDialogElement.prototype.showModal) {
+      HTMLDialogElement.prototype.showModal = function () {
+        this.setAttribute('open', '')
+      }
+    }
+    await render('/app')
+    checkCalendars(find('.picker'), 1)
+    await click(find('.tools .primary'))
+    checkCalendars(find('dialog'), 2)
+    expect(
+      [...find('dialog').querySelectorAll<HTMLInputElement>('.date-input input[type="text"]')].map(
+        (el) => el.labels?.[0]?.textContent,
+      ),
+    ).toEqual(['Du', 'Au'])
+
+    // Settings effective date picker (for a new version).
+    act(() => root?.unmount())
+    root = undefined
+    await openSettings()
+    const version = find('.contract select') as HTMLElement & { value: string }
+    act(() => {
+      version.value = ''
+      version.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    checkCalendars(find('.contract'), 1)
+    expect(
+      find<HTMLInputElement>('.contract .date-input input[type="text"]').labels?.[0]?.textContent,
+    ).toBe('Date d’effet')
     expect(sent('PATCH')).toHaveLength(0)
   })
 
