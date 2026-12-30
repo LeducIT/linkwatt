@@ -1,0 +1,183 @@
+name: Visual OK Gate
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "PR number to evaluate, or 'all' for all open PRs targeting main"
+        required: false
+        default: 'all'
+
+permissions:
+  statuses: write
+  pull-requests: read
+  contents: read
+
+concurrency:
+  group: visual-ok-main-${{ github.event.pull_request.number || inputs.pr_number || 'all' }}
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    name: Evaluate visual-ok gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate visual-ok label
+        uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
+        with:
+          script: |
+            const { owner, repo } = context.repo
+            const targetUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`
+
+            const setStatus = async (sha, state, description) => {
+              await github.rest.repos.createCommitStatus({
+                owner,
+                repo,
+                sha,
+                context: 'visual-ok',
+                state,
+                description: description.slice(0, 140),
+                target_url: targetUrl,
+              })
+            }
+
+            let prs = []
+            if (context.eventName === 'pull_request_target') {
+              const pullNumber = context.payload.pull_request?.number
+              if (!pullNumber) {
+                core.setFailed('Missing pull_request.number in pull_request_target payload')
+                return
+              }
+              const { data: pr } = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: pullNumber,
+              })
+              prs = [pr]
+            } else if (context.eventName === 'workflow_dispatch') {
+              const prInput = (process.env.PR_NUMBER || '').trim()
+              if (!prInput || prInput.toLowerCase() === 'all') {
+                prs = await github.paginate(github.rest.pulls.list, {
+                  owner,
+                  repo,
+                  state: 'open',
+                  base: 'main',
+                  per_page: 100,
+                })
+              } else {
+                if (!/^\d+$/.test(prInput)) {
+                  core.setFailed(`Invalid pr_number input: ${prInput}`)
+                  return
+                }
+                const pullNumber = Number.parseInt(prInput, 10)
+                if (pullNumber <= 0) {
+                  core.setFailed(`Invalid pr_number input: ${prInput}`)
+                  return
+                }
+                const { data: pr } = await github.rest.pulls.get({
+                  owner,
+                  repo,
+                  pull_number: pullNumber,
+                })
+                prs = [pr]
+              }
+            } else {
+              core.setFailed(`Unsupported event: ${context.eventName}`)
+              return
+            }
+
+            if (prs.length === 0) {
+              core.info('No open PRs targeting main to evaluate.')
+              return
+            }
+
+            for (const pr of prs) {
+              if (pr.base?.ref !== 'main') {
+                core.info(`Skipping PR #${pr.number}: base branch is '${pr.base?.ref}', not 'main'`)
+                continue
+              }
+
+              const headSha = pr.head?.sha
+              if (!headSha) {
+                core.warning(`Skipping PR #${pr.number}: missing head SHA`)
+                continue
+              }
+
+              const hasLabel = (pr.labels || []).some(
+                (label) => (label?.name || '').toLowerCase() === 'visual-ok',
+              )
+
+              if (!hasLabel) {
+                const description = "PRs to main require Victor's visual-ok label"
+                await setStatus(headSha, 'pending', description)
+                core.info(`PR #${pr.number} (${headSha.slice(0, 7)}): pending - ${description}`)
+                continue
+              }
+
+              const headOwner = pr.head?.repo?.owner?.login
+              const headRepo = pr.head?.repo?.name
+              const headRef = pr.head?.ref
+
+              let pushedAt = Number.NaN
+              if (headOwner && headRepo && headRef) {
+                try {
+                  const encodedRef = encodeURIComponent(`refs/heads/${headRef}`)
+                  const { data: rows } = await github.request(
+                    `GET /repos/{owner}/{repo}/activity?ref=${encodedRef}&per_page=1`,
+                    {
+                      owner: headOwner,
+                      repo: headRepo,
+                    },
+                  )
+                  if (Array.isArray(rows) && rows.length > 0 && rows[0]?.after === headSha) {
+                    pushedAt = Date.parse(rows[0].timestamp)
+                  }
+                } catch (error) {
+                  core.warning(`Activity lookup failed for PR #${pr.number}: ${error.message}`)
+                }
+              }
+
+              if (!Number.isFinite(pushedAt)) {
+                const description =
+                  'visual-ok could not be verified for current head; re-apply label'
+                await setStatus(headSha, 'pending', description)
+                core.info(`PR #${pr.number} (${headSha.slice(0, 7)}): pending - ${description}`)
+                continue
+              }
+
+              const events = await github.paginate(github.rest.issues.listEvents, {
+                owner,
+                repo,
+                issue_number: pr.number,
+                per_page: 100,
+              })
+
+              let labeledAt = Number.NaN
+              for (const event of events) {
+                if (
+                  event.event === 'labeled' &&
+                  (event.label?.name || '').toLowerCase() === 'visual-ok'
+                ) {
+                  const ts = Date.parse(event.created_at)
+                  if (Number.isFinite(ts) && (!Number.isFinite(labeledAt) || ts > labeledAt)) {
+                    labeledAt = ts
+                  }
+                }
+              }
+
+              if (Number.isFinite(labeledAt) && labeledAt > pushedAt) {
+                const description = 'visual-ok verified for current head'
+                await setStatus(headSha, 'success', description)
+                core.info(`PR #${pr.number} (${headSha.slice(0, 7)}): success - ${description}`)
+              } else {
+                const description = 'visual-ok predates latest push; remove and re-apply label'
+                await setStatus(headSha, 'pending', description)
+                core.info(`PR #${pr.number} (${headSha.slice(0, 7)}): pending - ${description}`)
+              }
+            }
