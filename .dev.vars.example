@@ -1,7 +1,17 @@
-# Password that unlocks the private dashboard and the read-only JSON API.
-# Generate one with: openssl rand -hex 16
-ACCESS_PASSWORD=change-me
+# The Deploy to Cloudflare button asks for every variable listed here.
+ACCESS_TEAM_DOMAIN=
+ACCESS_AUD=
 
-# Optional. You can also enter these later in the setup screen.
-# CONSO_TOKEN=
-# PRM=
+# Daily sync. Leave empty locally: a real token would spend the 3 calls per day
+# that Conso API allows for your meter.
+CONSO_API_TOKEN=
+CONSO_PRM=
+
+# Optional: daily temperatures from Open-Meteo.
+WEATHER_LAT=
+WEATHER_LON=
+
+# Local development only (never set in production): uncomment to bypass
+# Cloudflare Access on loopback requests when ACCESS_TEAM_DOMAIN and
+# ACCESS_AUD are unset.
+# DEV_AUTH_BYPASS=1

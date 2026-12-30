@@ -1,29 +1,68 @@
 {
   "name": "linkwatt",
-  "version": "1.0.0",
+  "version": "2.0.0-alpha.0",
   "private": true,
   "description": "Self-hostable Linky electricity dashboard on Cloudflare Workers and D1",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "dev": "npm run db:migrate:local && wrangler dev",
-    "test": "vitest run",
+    "dev": "npm run build && npm run db:migrate:local && wrangler dev --local --show-interactive-dev-session=false",
+    "build": "vite build && wrangler deploy --dry-run --outdir dist/worker",
     "typecheck": "tsc --noEmit",
-    "deploy": "npm run db:migrate:remote && wrangler deploy",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "import": "esbuild scripts/import.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/import.mjs --log-level=warning && node --env-file-if-exists=.import.env dist/import.mjs",
+    "deploy": "vite build && npm run db:migrate:remote && wrangler deploy",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
-    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
-    "cf-typegen": "wrangler types"
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote"
   },
   "cloudflare": {
     "bindings": {
-      "ACCESS_PASSWORD": {
-        "description": "Password for the private dashboard and JSON API. Generate one with `openssl rand -hex 16`. The Conso API token and PRM are entered later in the setup screen."
+      "ACCESS_TEAM_DOMAIN": {
+        "description": "Your Cloudflare Zero Trust team domain (for example: my-team.cloudflareaccess.com)."
+      },
+      "ACCESS_AUD": {
+        "description": "Application Audience (AUD) tag of the Cloudflare Access application protecting Linkwatt."
+      },
+      "CONSO_API_TOKEN": {
+        "description": "Personal token from https://conso.boris.sh, used for the daily sync (3 calls per day at most). Leave empty to only push or import data."
+      },
+      "CONSO_PRM": {
+        "description": "14-digit number (PRM) of your Linky meter, as shown in your Enedis account. Leave empty to only push or import data."
+      },
+      "WEATHER_LAT": {
+        "description": "Optional latitude of your home in decimal degrees, for daily temperatures from Open-Meteo. Two decimals are enough."
+      },
+      "WEATHER_LON": {
+        "description": "Optional longitude of your home in decimal degrees, for daily temperatures from Open-Meteo. Two decimals are enough."
       }
     }
   },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^6.0.0",
+    "hono": "^5.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.3.0",
+    "miniflare": "^5.20261216.0",
+    "prettier": "^3.10.3",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.12",
-    "wrangler": "^4.54.0"
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
   }
 }

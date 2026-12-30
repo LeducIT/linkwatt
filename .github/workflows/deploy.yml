@@ -1,0 +1,84 @@
+name: Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    # A manual run from another branch would deploy unmerged code and apply its migrations.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One deployment at a time. A running one is never cancelled, so migrations are not cut short.
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    env:
+      CI: '1'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - name: Check the repository secrets
+        env:
+          HAS_CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          HAS_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+          HAS_D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID != '' }}
+        run: |
+          missing=0
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID D1_DATABASE_ID; do
+            flag="HAS_$name"
+            if [ "${!flag}" != true ]; then
+              echo "::error::Missing repository secret $name (see docs/deploy.md)"
+              missing=1
+            fi
+          done
+          exit "$missing"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # Changes the CI workspace only: the repository keeps its placeholder.
+      - name: Set the D1 database id
+        env:
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs')
+          const fail = (message) => {
+            console.log(`::error::${message}`)
+            process.exit(1)
+          }
+          const id = process.env.D1_DATABASE_ID.trim()
+          if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))
+            fail('The D1_DATABASE_ID secret is not a D1 database id (a UUID)')
+          const config = fs.readFileSync('wrangler.jsonc', 'utf8')
+          const field = /("database_id":\s*")[^"]*(")/g
+          if (config.match(field)?.length !== 1) fail('wrangler.jsonc must hold exactly one database_id')
+          fs.writeFileSync(
+            'wrangler.jsonc',
+            config.replace(field, (_, before, after) => before + id + after),
+          )
+          EOF
+      # Wrangler prints both ids, so its whole output is filtered. `shell: bash` sets pipefail,
+      # which keeps a failing command failing.
+      - name: Apply the D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+        shell: bash
+        run: npx wrangler d1 migrations apply linkwatt --remote 2>&1 | node scripts/redact.mjs
+      # Keeps the Worker secrets. Custom domains are left alone while wrangler.jsonc has no routes.
+      - name: Deploy the Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+        shell: bash
+        run: npx wrangler deploy 2>&1 | node scripts/redact.mjs
