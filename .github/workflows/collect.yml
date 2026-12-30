@@ -1,5 +1,5 @@
 # Optional: fetches from Conso API outside Cloudflare and pushes to your instance. It does nothing
-# until the four secrets below exist. Setup, bans and catch-up: docs/sync.md, "External collector".
+# until the four secrets below exist. Setup: README.md, "Daily sync". Details: docs/sync.md.
 name: Collect
 on:
   schedule:
@@ -25,8 +25,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # No `npm ci`: the script uses nothing but Node. Its output is public, and it prints no
-      # identifier, address or measure.
+      # No `npm ci`: the script uses nothing but Node. The log can be public, so the script only prints
+      # the fixed messages of scripts/collector-log.ts. Never add a trace, an artifact or a summary.
       - run: node scripts/collector.ts
         env:
           CONSO_API_TOKEN: ${{ secrets.CONSO_API_TOKEN }}

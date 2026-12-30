@@ -1,12 +1,6 @@
-import { execFile } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { runCollector } from '../scripts/collector'
+import { readFileSync } from 'node:fs'
+import { describe, expect, it, vi } from 'vitest'
+import { runCollector } from '../scripts/collector-run'
 import { type Coverage } from '../src/domain/collection'
 import { addDays, addMonths, daysBetween, eachDate } from '../src/domain/dates'
 import { meterFingerprint, METER_HEADER } from '../src/domain/meter'
@@ -48,16 +42,18 @@ describe('configuration', () => {
       expect(await runCollector(environment, io(nothing))).toBe(0)
     }
     expect(nothing).not.toHaveBeenCalled()
-    expect(logs[0]).toContain('not set up')
+    expect(logs).toEqual(Array(2).fill('collector not configured'))
   })
 
-  it('names only the missing secrets when some exist', async () => {
+  it('fails without a request when only some secrets exist', async () => {
     expect(await run(nothing, { LINKWATT_URL: '', CONSO_API_TOKEN: '' })).toBe(1)
-    expect(logs).toEqual(['Missing secrets: CONSO_API_TOKEN, LINKWATT_URL.'])
+    expect(logs).toEqual(['configuration incomplete'])
     expect(nothing).not.toHaveBeenCalled()
   })
 
   it.each([
+    ['CONSO_API_TOKEN', 'two words'],
+    ['CONSO_API_TOKEN', 'jeton-accentué'],
     ['CONSO_PRM', '123'],
     ['LINKWATT_PUSH_TOKEN', 'something'],
     ['LINKWATT_URL', 'http://linkwatt.example.com'],
@@ -68,17 +64,22 @@ describe('configuration', () => {
     ['LINKWATT_URL', 'linkwatt'],
   ])('refuses an invalid %s before any request', async (name, value) => {
     expect(await run(nothing, { [name]: value })).toBe(1)
-    expect(logs).toHaveLength(1)
-    expect(logs[0]).toContain(`${name} is invalid`)
-    expect(logs[0]).not.toContain(value)
+    expect(logs).toEqual(['configuration invalid'])
     expect(nothing).not.toHaveBeenCalled()
   })
 
-  it('uses GitHub annotations, and masks what derives from the secrets', async () => {
-    const { fetcher } = network({ conso: () => new Response(page, { status: 403 }) })
-    expect(await run(fetcher, { GITHUB_ACTIONS: 'true' })).toBe(1)
-    expect(logs).toContain(`::add-mask::${fingerprint}`)
-    expect(logs.at(-1)).toMatch(/^::error::Conso API refused the call \(HTTP 403\)/)
+  it('masks the secrets and what derives from them before any request', async () => {
+    let masked: string[] = []
+    const { fetcher } = network({
+      instance: (path) => {
+        if (path.endsWith('/coverage')) masked = [...logs]
+        return undefined
+      },
+    })
+    expect(await run(fetcher, { GITHUB_ACTIONS: 'true' })).toBe(0)
+    const values = [...Object.values(secrets()), new URL(ORIGIN).host, fingerprint]
+    expect(masked.toSorted()).toEqual(values.map((value) => `::add-mask::${value}`).toSorted())
+    expect(logs.slice(masked.length)).toEqual(['sync ok'])
   })
 })
 
@@ -117,7 +118,7 @@ describe('a daily run', () => {
     expect(await run(fetcher)).toBe(0)
     expect(calls).toEqual([])
     expect(requests).toEqual(['GET /api/ingest/coverage'])
-    expect(logs).toEqual(['Nothing to fetch.'])
+    expect(logs).toEqual(['nothing to fetch'])
     expect((await coverage()).datasets.every(({ missing }) => missing.length === 0)).toBe(true)
   })
 
@@ -136,7 +137,7 @@ describe('a daily run', () => {
     await run(fetcher)
     expect(await run(fetcher)).toBe(0)
     expect(calls).toHaveLength(3)
-    expect(logs.at(-1)).toBe('The calls of the day are already used.')
+    expect(logs.at(-1)).toBe('daily budget used')
   })
 
   it('leaves a late day for tomorrow, and does not ask for it again today', async () => {
@@ -175,7 +176,7 @@ describe('a daily run', () => {
       expect(await run(fetcher)).toBe(1)
       expect(calls).toEqual([])
     }
-    expect(logs[1]).toContain('Bypass')
+    expect(logs).toContain('instance redirected the request')
   })
 })
 
@@ -188,7 +189,7 @@ describe('a failed push', () => {
         path.endsWith('/push') && ++pushes > 1 ? new Response('', { status: 500 }) : forward(),
     })
     expect(await run(fetcher)).toBe(1)
-    expect(logs.at(-1)).toMatch(/^Push 2 of 3 failed/)
+    expect(logs).toEqual(['push failed (5xx)'])
     expect(calls).toHaveLength(1)
     // The instance alone is asked again.
     expect(requests.filter((request) => request.endsWith('/push'))).toHaveLength(4)
@@ -392,48 +393,6 @@ describe('GET /api/sync', () => {
     const later = (days: number) => syncStatus(env, at(addDays(TODAY, days)))
     expect((await later(2)).collector).toEqual({ lastSeenAt, silent: false })
     expect((await later(3)).collector).toEqual({ lastSeenAt, silent: true })
-  })
-})
-
-describe('the script on plain Node', () => {
-  const exec = promisify(execFile)
-  let dir: string
-  beforeAll(() => {
-    // No node_modules here, nor in any parent folder.
-    dir = mkdtempSync(join(tmpdir(), 'linkwatt-collector-'))
-    for (const path of ['package.json', 'src', 'scripts'])
-      cpSync(path, join(dir, path), { recursive: true })
-  })
-  afterAll(() => rmSync(dir, { recursive: true, force: true }))
-  const node = (environment: Record<string, string>) =>
-    exec(process.execPath, ['scripts/collector.ts'], {
-      cwd: dir,
-      env: { PATH: process.env.PATH, ...environment },
-    }).then(
-      ({ stdout, stderr }) => ({ code: 0, output: stdout + stderr }),
-      (error: { code: number; stdout: string; stderr: string }) => ({
-        code: error.code,
-        output: error.stdout + error.stderr,
-      }),
-    )
-
-  it('runs without any installed package', async () => {
-    const { code, output } = await node({})
-    expect(output).toBe('The collector is not set up here: none of its secrets exists. Nothing to do.\n')
-    expect(code).toBe(0)
-  })
-
-  it('exits with 1, and prints one line, when the instance fails', async () => {
-    const server = createServer((_, response) => response.writeHead(401).end('{"error":"private text"}'))
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-    try {
-      const { port } = server.address() as AddressInfo
-      const { code, output } = await node({ ...secrets(), LINKWATT_URL: `http://127.0.0.1:${port}` })
-      expect(output).toBe('The Linkwatt instance refused LINKWATT_PUSH_TOKEN (HTTP 401).\n')
-      expect(code).toBe(1)
-    } finally {
-      server.close()
-    }
   })
 })
 

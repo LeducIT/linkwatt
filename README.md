@@ -2,7 +2,7 @@
 
 Self-hostable dashboard for French Linky smart-meter electricity consumption. One Cloudflare Worker and one D1 database, designed for the free tier.
 
-> **Rewrite in progress.** This branch holds the public site and the foundation, authentication and domain layers of version 2: toolchain, database schema, ingest layer, Cloudflare Access JWT verification, revocable API tokens, tariffs, costs, aggregates and tests. It also syncs the meter once a day and accepts pushed data. The public page at `/` uses fictional data and makes no external requests. The private dashboard is at `/app` behind Cloudflare Access. The full demo comes back in the next pull requests.
+> **Rewrite in progress.** This branch holds the public site and the foundation, authentication and domain layers of version 2: toolchain, database schema, ingest layer, Cloudflare Access JWT verification, revocable API tokens, tariffs, costs, aggregates and tests. It also stores the meter's data every day, from a [GitHub Actions collector](#daily-sync) or the Worker itself, and accepts pushed data. The public page at `/` uses fictional data and makes no external requests. The private dashboard is at `/app` behind Cloudflare Access. The full demo comes back in the next pull requests.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/LeducIT/linkwatt)
 
@@ -33,7 +33,7 @@ GitHub Actions runs these five commands on every pull request. The `npm test` te
 | `src/worker/`             | Hono app                                                                    |
 | `src/worker/auth/`        | Cloudflare Access JWT verification, revocable Bearer tokens, route policy   |
 | `src/worker/ingest/`      | Data sources and storage                                                    |
-| `src/worker/sync/`        | Daily cron: Conso API budget, gaps, weather, Tempo, sync status             |
+| `src/worker/sync/`        | Cron and collector: Conso API budget, gaps, weather, Tempo, status          |
 | `src/worker/consumption/` | Day rollup, and the read-only API                                           |
 | `scripts/`                | `npm run import`: history import. `collector.ts`: external daily collector  |
 | `src/ui/`                 | React app, built by Vite into `dist/client`                                 |
@@ -58,6 +58,8 @@ Linkwatt fails closed on every protected route when authentication is missing, i
 
 ## Data source
 
+To collect your data every day, follow [Daily sync](#daily-sync).
+
 Linkwatt is built on [Conso API](https://conso.boris.sh/), a free open-source gateway to the Enedis "Mesure synchrone v2" service.
 
 ```http
@@ -79,11 +81,11 @@ Conso API asks for at most 2 to 3 calls per day and [blocks IP addresses](https:
 
 `ingest(db, source)` in `src/worker/ingest/` reads one source, stores the result and records the outcome in `sync_job`, in a single transaction. Reading the same data twice changes nothing.
 
-| Source                       | Reads                                      |
-| ---------------------------- | ------------------------------------------ |
-| `consoSource(request)`       | One call from the Worker to Conso API      |
-| `bundleSource('file', body)` | A file provided by the user                |
-| `bundleSource('push', body)` | A request from a collector running at home |
+| Source                       | Reads                                        |
+| ---------------------------- | -------------------------------------------- |
+| `consoSource(request)`       | One call from the Worker to Conso API        |
+| `bundleSource('file', body)` | A file provided by the user                  |
+| `bundleSource('push', body)` | A request from a collector running elsewhere |
 
 A bundle holds raw Conso API responses keyed by dataset:
 
@@ -93,20 +95,116 @@ A bundle holds raw Conso API responses keyed by dataset:
 
 One `file` or `push` request holds at most 150 points (`MAX_BUNDLE_POINTS`), all datasets and null readings included, to fit the 10 ms of CPU of a Workers Free request. That is 3 days of half-hourly load curve, so even one 7-day Conso API response (up to 338 points) is too large. A longer history is split by `chunkBundle()` before it is sent. It runs where the history is (command line, browser or home collector), never in the Worker. The limit rests on local measurements and still has to be confirmed on a deployed Worker.
 
-## Daily sync and history
+## Daily sync
 
-A cron trigger runs every day at 08:05 UTC (09:05 in Paris in winter, 10:05 in summer) and fetches the previous day in 3 Conso API calls, the daily maximum. Nothing else in the Worker calls Conso API, and a ban-like answer stops the calls for at least 7 days. It needs two secrets:
+Something has to ask Conso API for the previous day, every day. There are two ways to do it, and both store the data in your instance:
+
+| Way                                   | Calls Conso API from          | When to choose it                                                            |
+| ------------------------------------- | ----------------------------- | ---------------------------------------------------------------------------- |
+| **GitHub Actions**, recommended       | A GitHub runner               | By default. It also catches up missed days and fetches the history by itself |
+| [Worker cron](#using-the-worker-cron) | Cloudflare's shared addresses | You prefer a single service, and Conso API accepts its calls                 |
+
+Conso API [blocks by IP address](https://conso.boris.sh/blocage-ip). Cloudflare Workers share their outgoing addresses, so other people's traffic can get yours blocked: the cron then receives HTTP 403. This has been observed in practice. It does not happen to everyone, and GitHub's addresses are shared too, but the same collector can also run [at home](#from-a-private-repository-or-at-home).
+
+### Set up the GitHub Actions collector
+
+The workflow [`collect.yml`](.github/workflows/collect.yml) runs every day at 10:43, Paris time. It does nothing until you add its secrets.
+
+1. **Get your own copy of the repository.** Either fork it and [deploy it](#deployment), or use the [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/LeducIT/linkwatt) button, which creates a repository in your account. In both cases, check that the default branch holds `.github/workflows/collect.yml`: scheduled workflows only run from there. If it is missing, use a fork.
+
+   Leave `CONSO_API_TOKEN` and `CONSO_PRM` empty when the button asks for them: they are for the Worker cron only.
+
+2. **Protect the instance with Cloudflare Access**, as described in [Deployment](#deployment), and sign in to it.
+
+3. **Let the collector through Access.** Add a Bypass policy for the path `api/ingest`: see [Letting Bearer clients through Access](#letting-bearer-clients-through-access). The Worker still asks for a token there.
+
+4. **Create a Linkwatt token with the `push` scope.** It can send data and read which days are missing, but not your consumption. On your instance, once signed in, run this in the browser console and copy the `lw_...` token, which is shown only once:
+
+   ```js
+   await (
+     await fetch('/api/tokens', {
+       method: 'POST',
+       headers: { 'Content-Type': 'application/json' },
+       body: JSON.stringify({ name: 'Collector', scope: 'push' }),
+     })
+   ).json()
+   ```
+
+5. **Pause the Worker's own calls to Conso API**, in the same console. Otherwise the Worker runs first and uses the calls of the day. Weather and Tempo colours go on.
+
+   ```js
+   await (
+     await fetch('/api/sync/settings', {
+       method: 'PATCH',
+       headers: { 'Content-Type': 'application/json' },
+       body: JSON.stringify({ consoDailyBudget: 0 }),
+     })
+   ).json()
+   ```
+
+6. **Add four repository secrets** under **Settings → Secrets and variables → Actions → New repository secret**. Use secrets, not variables: variables are not hidden.
+
+   | Secret                | Value                                                                                    |
+   | --------------------- | ---------------------------------------------------------------------------------------- |
+   | `CONSO_API_TOKEN`     | Your personal token from https://conso.boris.sh                                          |
+   | `CONSO_PRM`           | The 14-digit number of your meter                                                        |
+   | `LINKWATT_PUSH_TOKEN` | The `lw_...` token of step 4                                                             |
+   | `LINKWATT_URL`        | The address of your instance, without a path. For example `https://linkwatt.example.com` |
+
+7. **Enable Actions.** In a fork, open the **Actions** tab and accept to enable the workflows. Then select **Collect** and, if GitHub shows it as disabled, **Enable workflow**: a fork starts with its scheduled workflows off.
+
+8. **Run it once**: **Actions → Collect → Run workflow**.
+
+9. **Check that it works.** The run is green and its log ends with `sync ok`, then the first days appear in the dashboard at `/app`. A green run that says `collector not configured` found no secret. `daily budget used` means that the Worker already made the calls of the day: wait for the next run. [docs/sync.md](docs/sync.md#messages) explains every message.
+
+### What happens next
+
+- **Missed days are caught up.** After a failed run, a GitHub outage or a long pause, the next runs ask the instance which days are missing and fetch them, however old they are. You have nothing to repair.
+- **The history fills up little by little**, from the newest day to the oldest: about 36 months of daily totals and highest power, and 24 months of load curve. The first two take about 3 weeks, the load curve about 4 months. To get the load curve at once, [import it with Conso Downloader](docs/sync.md#load-curve-use-conso-downloader).
+- **At most 3 calls to Conso API are made per day**, as it asks. The instance counts them for the Worker and the collector together, so running the workflow again cannot exceed the limit. Only `npm run import -- fetch` [counts apart](docs/sync.md#daily-totals-and-highest-power-download-over-a-few-days).
+- **The logs say nothing about you.** Those of a public repository can be read by anyone. The collector only prints fixed messages such as `sync ok` or `upstream refused (4xx)`: never a date, a measure, a meter number, an address, a token or the text of an error. It writes no file, artifact or cache. The times and results of the runs are still visible.
+- **A failed run is reported by GitHub**, by email or on the site, according to your notification settings.
+- **GitHub stops the schedule** of a public repository after 60 days without activity. [Enable it again](docs/sync.md#when-github-stops-the-schedule) in the **Actions** tab: the next run catches up.
+
+### From a private repository or at home
+
+The same collector can run elsewhere. The steps above do not change, except for where it runs. Use one collector at a time, and disable the workflow in the other places.
+
+- **In a private repository**, the logs are private and the 60-day rule does not apply. The runs use one or two of the Actions minutes included in your GitHub plan each day. A fork of a public repository cannot be made private, so create an empty private repository and push a copy to it:
+
+  ```sh
+  git clone --bare https://github.com/LeducIT/linkwatt.git
+  cd linkwatt.git
+  git push --mirror https://github.com/YOUR-NAME/YOUR-PRIVATE-REPOSITORY.git
+  ```
+
+  Then add the four secrets there. Disable the **Deploy** workflow if you deploy in another way.
+
+- **On a home server, a NAS or a Raspberry Pi**, the calls leave from your own IP address. It needs Node.js 24 and nothing to install: put the four values in a file, then start `node --env-file=.collector.env scripts/collector.ts` once a day. See [On another machine](docs/sync.md#on-another-machine).
+
+### If Conso API answers 403
+
+The run fails with `upstream refused (4xx)`, and `GET /api/sync` shows the exact status to you alone. It usually means that the IP address is blocked.
+
+1. **Stop calling.** Do not run the workflow again to try your luck, and do not call Conso API with another tool.
+2. **Respect the back-off.** The instance refuses any call for 7 days, then allows one. If that one is refused too, it waits for 14 days, then 28. No setting shortens this. The days missed meanwhile are fetched afterwards.
+3. **Do not disguise the caller**: no other User-Agent, no proxy or VPN, no new token. Conso API is free and run by one person, who [does not unblock addresses on request](https://conso.boris.sh/blocage-ip). A block can last for months.
+4. **If it happens again, collect from home**, on a machine whose IP address is not shared. Some Internet providers also share one address between several customers: ask yours for a dedicated one if needed.
+
+If the Worker received the 403 before you set up the collector, the run says `worker ban active`. That block concerns Cloudflare's address: see [A ban received by the Worker](docs/sync.md#a-ban-received-by-the-worker).
+
+### Using the Worker cron
+
+The Worker can make the calls itself, without GitHub. A cron trigger runs every day at 08:05 UTC (09:05 in Paris in winter, 10:05 in summer) and fetches the previous day in 3 calls, the daily maximum. It only calls Conso API if it has these two secrets, which the collector does not need:
 
 ```sh
 npx wrangler secret put CONSO_API_TOKEN
 npx wrangler secret put CONSO_PRM
 ```
 
-`GET /api/sync` shows the last success, the missing days, the budget and any ban. `npm run import` brings in older data from your own machine. [docs/sync.md](docs/sync.md) covers the settings, weather, Tempo colours, the history import and the push endpoint.
+It looks for missing days over the last 14 days only, and does not fetch the history. If you had paused it, send `{ "consoDailyBudget": 3 }` as in step 5, and disable the **Collect** workflow. The cron also fetches the weather and Tempo colours, whichever way you choose.
 
-### Collecting outside Cloudflare
-
-Conso API may block the addresses that Workers share. An optional GitHub Actions workflow, `collect.yml`, can make the daily calls instead and push the data to your instance. It catches up by itself after any missed run, then fetches the history little by little. It does nothing until you add four repository secrets: see [External collector](docs/sync.md#external-collector).
+`GET /api/sync` shows the last success, the missing days, the budget and any ban. `npm run import` brings in older data from your own machine. [docs/sync.md](docs/sync.md) covers the settings, weather, Tempo colours, the history import, the push endpoint and the collector in detail.
 
 ## Aggregates API
 
@@ -172,7 +270,7 @@ Migrations `0002` and `0003` only add tables, `0004` only adds columns to `day`,
 
 `npm run deploy` builds the app, applies pending D1 migrations and deploys the Worker. The Deploy to Cloudflare button runs the same script after creating the D1 database declared in `wrangler.jsonc`. The database id in that file is a placeholder.
 
-Configure `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` for your Cloudflare Access application (the Deploy to Cloudflare button prompts for both). The button also asks for the sync secrets, which can stay empty. Deploying this version replaces the version 1 cron trigger.
+Configure `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` for your Cloudflare Access application (the Deploy to Cloudflare button prompts for both). The button also asks for `CONSO_API_TOKEN` and `CONSO_PRM`. Leave them empty if [GitHub Actions collects the data](#daily-sync), which is recommended: only the Worker cron uses them. Deploying this version replaces the version 1 cron trigger.
 
 ### Continuous deployment from GitHub
 
@@ -186,7 +284,7 @@ The workflow applies the D1 migrations and deploys the Worker. It does not set W
 
 ### Letting Bearer clients through Access
 
-An Access application on the whole hostname stops requests at Cloudflare's edge, so an MCP client or a home collector that only sends `Authorization: Bearer lw_...` never reaches the Worker. In Zero Trust, add a second self-hosted application for the same hostname, limited to the paths `mcp`, `api/mcp` and `api/ingest`, with a **Bypass** policy that includes **Everyone**.
+An Access application on the whole hostname stops requests at Cloudflare's edge, so an MCP client or a collector that only sends `Authorization: Bearer lw_...` never reaches the Worker. In Zero Trust, add a second self-hosted application for the same hostname, limited to the paths `mcp`, `api/mcp` and `api/ingest`, with a **Bypass** policy that includes **Everyone**.
 
 On those paths the Worker is then the only check: it still rejects any request without a valid token or Access JWT, but Access does not log bypassed requests. Keep `ACCESS_AUD` set to the AUD tag of the first application.
 

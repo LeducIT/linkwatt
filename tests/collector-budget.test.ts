@@ -143,7 +143,7 @@ describe('shared budget', () => {
       },
     })
     expect(await run(dead.fetcher)).toBe(1)
-    expect(logs.at(-1)).toContain('could not record it')
+    expect(logs).toEqual(['upstream refused (4xx)', 'outcome not recorded', 'instance unreachable'])
     const next = network()
     expect(await run(next.fetcher)).toBe(0)
     expect(next.calls).toEqual([])
@@ -198,7 +198,7 @@ describe('refusals', () => {
     const theirs = network()
     await runDailySync(workerEnv(), new Date(), theirs.conso)
     expect(await run(fetcher)).toBe(0)
-    expect(logs.at(-1)).toContain('back-off is in force')
+    expect(logs).toEqual([expect.stringMatching(/^upstream refused \(\dxx\)$/), 'back-off active'])
     expect([calls.length, theirs.calls.length]).toEqual([1, 0])
 
     // One try after the wait, then twice as long.
@@ -297,7 +297,7 @@ describe('refusals', () => {
       .run()
     const ours = network()
     expect(await run(ours.fetcher)).toBe(1)
-    expect(logs.at(-1)).toContain('the owner can allow it')
+    expect(logs).toEqual(['worker ban active'])
     expect(ours.calls).toEqual([])
 
     expect(await ignoreWorkerBan(db, new Date())).toBe(true)

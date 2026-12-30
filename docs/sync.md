@@ -1,6 +1,13 @@
 # Sync and history
 
-## Daily sync
+Conso API is called every day by one of these two:
+
+- **The [external collector](#external-collector)**, recommended. A GitHub Actions workflow, or a machine at home, makes the calls and pushes the data. The [README](../README.md#daily-sync) explains how to set it up step by step.
+- **The Worker's own cron**, described first. Workers share their IP addresses, and Conso API may answer them with HTTP 403.
+
+The cron also fetches the weather and the Tempo colours, in both cases.
+
+## Worker cron
 
 The Worker runs once a day at **08:05 UTC**: 09:05 in Paris in winter, 10:05 in summer. Cloudflare crons only use UTC, so the Paris time changes with the season. Enedis usually publishes a day the next morning around 08:00 Paris time, sometimes one or two hours later, sometimes the day after.
 
@@ -10,14 +17,14 @@ Each run does this, and a failing step does not stop the next one:
 2. Spend what is left of the day's budget, if anything, on recent missing days.
 3. Fetch the weather and the Tempo colours, if they are configured.
 
-| Secret            | Needed for                                             |
+| Worker secret     | Needed for                                             |
 | ----------------- | ------------------------------------------------------ |
-| `CONSO_API_TOKEN` | The daily sync. Get it from https://conso.boris.sh     |
-| `CONSO_PRM`       | The daily sync. The 14-digit number of your meter      |
+| `CONSO_API_TOKEN` | The Worker's calls. Get it from https://conso.boris.sh |
+| `CONSO_PRM`       | The Worker's calls. The 14-digit number of your meter  |
 | `WEATHER_LAT`     | Optional. Latitude in decimal degrees, for the weather |
 | `WEATHER_LON`     | Optional. Longitude in decimal degrees                 |
 
-Set each one with `npx wrangler secret put NAME`. Without the first two, no call is made and the instance only holds what is imported or pushed. They are secrets because they are personal, and because a deployment deletes the plain variables that were added in the Cloudflare dashboard.
+Set each one with `npx wrangler secret put NAME`. Without the first two, the Worker does not call Conso API, and the instance only holds what is imported or pushed. The external collector does not need them: it has its own. They are secrets because they are personal, and because a deployment deletes the plain variables that were added in the Cloudflare dashboard.
 
 ### Conso API budget
 
@@ -71,11 +78,13 @@ await (
 
 ## External collector
 
-When Conso API blocks the addresses of Cloudflare, or to get a long history without any manual step, `scripts/collector.ts` makes the calls from somewhere else and pushes the data to your instance. The workflow [`collect.yml`](../.github/workflows/collect.yml) runs it on GitHub Actions every day at 10:43, Paris time. It is off until you add its secrets.
+`scripts/collector.ts` calls Conso API from outside Cloudflare and pushes the data to your instance. It also fetches a long history without any manual step. The workflow [`collect.yml`](../.github/workflows/collect.yml) runs it on GitHub Actions every day at 10:43, Paris time. It is off until you add its secrets.
 
 The instance decides what to fetch and counts the calls. The script keeps nothing, so a missed or failed run needs no repair: the next one fetches what is missing.
 
 ### Setup
+
+The [README](../README.md#set-up-the-github-actions-collector) gives the same steps with more details, from the fork to the first check.
 
 1. Deploy this version of the Worker, then let the token reach it: `api/ingest` needs a **Bypass** policy in Cloudflare Access. See "Letting Bearer clients through Access" in the [README](../README.md). It also covers the collector's endpoints, so an existing Bypass needs no change.
 2. Create a token with the `push` scope, as in [Before you start](#before-you-start).
@@ -93,7 +102,7 @@ The instance decides what to fetch and counts the calls. The script keeps nothin
 6. If the Worker was refused by Conso API less than 7 days ago, read [A ban received by the Worker](#a-ban-received-by-the-worker).
 7. Start a first run with **Actions → Collect → Run workflow**.
 
-Scheduled workflows run on the default branch only. Without any secret the run succeeds and does nothing. With only some of them, it fails and names the missing ones.
+Scheduled workflows run on the default branch only. Without any secret the run succeeds and does nothing. With only some of them, it fails with `configuration incomplete`.
 
 A manual run follows the same rules as a scheduled one: it cannot exceed the calls of the day, and does not ask twice for the same days.
 
@@ -128,17 +137,48 @@ GitHub notifies the person who last changed the schedule in the workflow file, a
 
 - Conso API refuses a call or does not answer. It is not asked again before the next day;
 - the instance does not answer, refuses the token, or fails to store a push. What was stored stays, and the rest remains a gap;
-- a secret is missing or invalid.
+- a secret is missing or invalid;
+- Node.js emits a warning or anything unexpected happens.
 
-After a refusal that looks like a ban, neither the collector nor the Worker calls for 7 days, then 14, then 28. The run that was refused fails. The next ones succeed with a warning until the wait is over, so you get one notification per refusal. A run also succeeds when the calls of the day are used, or when nothing is missing.
+After a refusal that looks like a ban, neither the collector nor the Worker calls for 7 days, then 14, then 28. The run that was refused fails. The next ones succeed with `back-off active` until the wait is over, so you get one notification per refusal. A run also succeeds when the calls of the day are used, or when nothing is missing.
 
 GitHub runners share their addresses too, so they can also be blocked. In that case, run the collector [on another machine](#on-another-machine).
 
-The logs of a public repository are public. The script only prints fixed sentences, dataset names, counts and HTTP statuses.
+A cancelled run, or one that dies during a call, does not report how the call ended. It may have been refused, so the instance allows no other one before the next day.
+
+### Messages
+
+The logs of a public repository are public. The script therefore only prints messages from the fixed list below, sometimes with the class of an HTTP status, such as `(4xx)`. It never prints a dataset, a date, a count, an address, an identifier, a measure or the text of an error, and it writes no file, artifact, cache or job summary. In GitHub Actions it also asks the runner to mask the four secrets, the host name of the instance and the meter fingerprint. This is a second protection only.
+
+Details stay in your instance: `GET /api/sync` shows the exact status of the last failure of each dataset, the ban, and the budget.
+
+| Message                                                                        | Run     | Meaning                                                                                                                                                        |
+| ------------------------------------------------------------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sync ok`                                                                      | Success | The planned calls were made and stored. Enedis may have had nothing to give for some days: they stay missing                                                   |
+| `nothing to fetch`                                                             | Success | No day is missing                                                                                                                                              |
+| `collector not configured`                                                     | Success | None of the four secrets exists                                                                                                                                |
+| `collector paused`                                                             | Success | `collectorDailyBudget` is 0                                                                                                                                    |
+| `daily budget used`, `already asked today`                                     | Success | Nothing more can be asked for before tomorrow                                                                                                                  |
+| `another call is pending`                                                      | Success | A call is in progress, or was never reported. No other one before tomorrow                                                                                     |
+| `back-off active`                                                              | Success | Conso API refused an earlier run                                                                                                                               |
+| `worker ban active`                                                            | Failure | See [A ban received by the Worker](#a-ban-received-by-the-worker)                                                                                              |
+| `configuration incomplete`                                                     | Failure | At least one of the four secrets is missing                                                                                                                    |
+| `configuration invalid`                                                        | Failure | A secret has the wrong form: a PRM has 14 digits, a push token starts with `lw_`, the address is an `https://` origin without a path, and no value has a space |
+| `coverage failed`, `reservation failed`, `push failed`, `outcome not recorded` | Failure | The request to your instance that failed. A line below may say why                                                                                             |
+| `instance unreachable`                                                         | Failure | No answer                                                                                                                                                      |
+| `instance redirected the request`                                              | Failure | Usually Cloudflare Access: `api/ingest` needs a Bypass policy                                                                                                  |
+| `push token refused`                                                           | Failure | The token is wrong, revoked or without the `push` scope, or the Worker is older than the collector                                                             |
+| `meter mismatch`                                                               | Failure | The instance holds another meter                                                                                                                               |
+| `upstream refused`                                                             | Failure | Conso API answered with a 403, a 429, a redirect or something else than JSON. The back-off starts                                                              |
+| `upstream token refused`                                                       | Failure | Conso API answered 401: check `CONSO_API_TOKEN`                                                                                                                |
+| `upstream failed`, `upstream unreachable`, `upstream data invalid`             | Failure | Another error of Conso API, no answer, or data that cannot be read. Tried again the next day                                                                   |
+| `runtime warning`                                                              | Failure | Node.js emitted a warning. The run was completed: use the latest Node.js 24                                                                                    |
+| `run interrupted`                                                              | Failure | The run was cancelled or stopped                                                                                                                               |
+| `unexpected error`                                                             | Failure | Anything else                                                                                                                                                  |
 
 ### A ban received by the Worker
 
-Conso API blocks addresses. A ban received by the Worker says nothing about the address of the collector, but by default it stops both, and the collector fails with a message that says so. If the collector runs from another address, allow it to start without waiting. In the browser console of your instance, once signed in:
+Conso API blocks addresses. A ban received by the Worker says nothing about the address of the collector, but by default it stops both, and the collector fails with `worker ban active`. If the collector runs from another address, allow it to start without waiting. In the browser console of your instance, once signed in:
 
 ```js
 await (await fetch('/api/sync/collector/ignore-worker-ban', { method: 'POST' })).json()
@@ -168,7 +208,7 @@ cd linkwatt
 node --env-file=.collector.env scripts/collector.ts
 ```
 
-`.collector.env` holds the four variables, one `NAME=value` per line. Git ignores it. Keep it private, with `chmod 600`. Then run the command once a day after 10:30, for instance with cron. It exits with 1 when it fails.
+`.collector.env` holds the four variables, one `NAME=value` per line. Git ignores it. Keep it private, with `chmod 600`. Then run the command once a day after 10:30, for instance with cron. Its exit code is not 0 when it fails.
 
 Use one collector at a time, and disable the workflow. Two of them stay within the calls of the day, but only the first one has something to do.
 

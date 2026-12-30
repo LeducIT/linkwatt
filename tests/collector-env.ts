@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest'
-import { runCollector } from '../scripts/collector'
+import { runCollector } from '../scripts/collector-run'
 import { addDays, addMonths, eachDate } from '../src/domain/dates'
 import { meterFingerprint } from '../src/domain/meter'
 import { meterDatasets, type MeterDataset } from '../src/domain/readings'
@@ -9,6 +9,7 @@ import { createApiToken } from '../src/worker/auth/tokens'
 import { ingest } from '../src/worker/ingest'
 import { bundleSource, chunkBundle } from '../src/worker/ingest/source'
 import { collectorCoverage } from '../src/worker/sync/collector'
+import { isAllowed } from './collector-scenarios'
 import { consoDatasets, measure, PRM } from './conso-mock'
 import { migrate, startWorker } from './worker-env'
 
@@ -68,11 +69,9 @@ beforeEach(async () => {
 })
 afterEach(() => {
   vi.useRealTimers()
-  // Whatever a test did, nothing private reached the log. Masking commands are never displayed.
-  const text = logs.filter((line) => !line.startsWith('::add-mask::')).join('\n')
-  const secrets = [PRM, fingerprint, CONSO_TOKEN, pushToken, 'example.com', 'boris.sh', 'at file:']
-  // The values that the mock measures.
-  for (const secret of [...secrets, '6100', '2475']) expect(text).not.toContain(secret)
+  // Whatever a test did, only fixed messages reached the log. The runner never shows the masks.
+  const lines = logs.filter((line) => !line.startsWith('::add-mask::'))
+  expect(lines.filter((line) => !isAllowed(line))).toEqual([])
 })
 
 export type Call = { dataset: MeterDataset; start: string; end: string }
@@ -118,7 +117,7 @@ export const secrets = () => ({
 export const io = (fetcher: typeof fetch) => ({
   fetcher,
   sleep: async () => {},
-  log: (line: string) => void logs.push(line),
+  write: (line: string) => void logs.push(line),
 })
 export const run = (fetcher: typeof fetch, change: Record<string, string> = {}) =>
   runCollector({ ...secrets(), ...change }, io(fetcher))
