@@ -132,8 +132,7 @@ describe('Cloudflare Access JWT verification', () => {
       ['GET', '/api/settings'],
       ['POST', '/api/sync'],
       ['POST', '/api/ingest'],
-      ['GET', '/mcp'],
-      ['POST', '/mcp'],
+      ['GET', '/mcp/sse'],
     ] as const) {
       const res = await call(path, {
         method,
@@ -723,23 +722,24 @@ describe('API / MCP Bearer tokens CRUD and scope enforcement', () => {
     const readTok = await createToken('Reader', 'read')
     const pushTok = await createToken('Home Collector', 'push')
 
-    // Valid read token accesses read-only /api/* and /mcp routes (503 placeholder).
-    for (const [method, path] of [
-      ['GET', '/api'],
-      ['GET', '/api/dashboard'],
-      ['GET', '/api/export.csv'],
-      ['GET', '/mcp'],
-      ['POST', '/mcp'],
-      ['GET', '/mcp/sse'],
-      ['POST', '/mcp/messages'],
-      ['GET', '/api/mcp'],
-      ['POST', '/api/mcp'],
+    // Valid read token accesses read-only /api/* and /mcp routes: 503 placeholder, and the MCP
+    // endpoint refuses a GET (405) and an empty POST (415).
+    for (const [method, path, status] of [
+      ['GET', '/api', 503],
+      ['GET', '/api/dashboard', 503],
+      ['GET', '/api/export.csv', 503],
+      ['GET', '/mcp', 405],
+      ['POST', '/mcp', 415],
+      ['GET', '/mcp/sse', 503],
+      ['POST', '/mcp/messages', 503],
+      ['GET', '/api/mcp', 503],
+      ['POST', '/api/mcp', 503],
     ] as const) {
       const res = await call(path, {
         method,
         headers: { Authorization: `Bearer ${readTok.token}` },
       })
-      expect(res.status).toBe(503)
+      expect(res.status).toBe(status)
       expect(res.headers.get('cache-control')).toBe('no-store')
       await waitForBackground(res)
     }

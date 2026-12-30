@@ -3,6 +3,7 @@ import { authMiddleware, type AppEnv, type Bindings, type Variables } from './au
 import { registerTokenRoutes } from './auth/routes'
 import { registerConsumptionRoutes } from './consumption/routes'
 import { registerIngestRoutes } from './ingest/routes'
+import { registerMcpRoutes } from './mcp/routes'
 import { registerSettingsRoutes } from './settings'
 import { runDailySync } from './sync'
 import { registerSyncRoutes } from './sync/routes'
@@ -24,6 +25,7 @@ registerTokenRoutes(app)
 registerConsumptionRoutes(app)
 registerIngestRoutes(app)
 registerSyncRoutes(app)
+registerMcpRoutes(app)
 registerSettingsRoutes(app)
 
 app.on('GET', ['/app', '/app/', '/app/settings', '/app/settings/', '/app.html'], async (c) => {
