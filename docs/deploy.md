@@ -2,7 +2,7 @@
 
 ## Continuous deployment from GitHub
 
-[`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) deploys your instance on every push to `main`. You can also start it from the **Actions** tab with **Run workflow** on `main`; a run from another branch is skipped. It builds the app, applies the pending D1 migrations, then runs `wrangler deploy`. Deployments never overlap, and nothing is deployed if a migration fails.
+[`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) deploys your instance on every push to `main`. You can also start it from the **Actions** tab with **Run workflow** on `main`; a run from another branch is skipped. It builds the app, applies the pending D1 migrations, then runs `wrangler deploy`. Deployments never overlap, and nothing is deployed if a migration fails. If several pushes arrive while a deployment is running, GitHub only keeps the latest one waiting, which includes the earlier changes.
 
 ### Repository secrets
 
@@ -14,9 +14,26 @@ Add these in your repository under **Settings → Secrets and variables → Acti
 | `CLOUDFLARE_ACCOUNT_ID` | The id of your Cloudflare account, shown by `npx wrangler whoami`                                |
 | `D1_DATABASE_ID`        | The id of your D1 database, shown by `npx wrangler d1 list`                                      |
 
-To create the token, start from the **Edit Cloudflare Workers** template and add the **Account → D1 → Edit** permission.
+### API token
+
+Create the token with **Create Token → Create Custom Token** and give it two permissions only:
+
+| Permission                           | Used to                 |
+| ------------------------------------ | ----------------------- |
+| **Account → Workers Scripts → Edit** | deploy the Worker       |
+| **Account → D1 → Edit**              | apply the D1 migrations |
+
+Under **Account Resources**, include your account only. The token needs no zone permission. Wrangler gets the account id from `CLOUDFLARE_ACCOUNT_ID`, so it should not need **Account Settings → Read**: add it only if a run fails with an authentication error that asks for it.
+
+Do not use the **Edit Cloudflare Workers** template as it is. It also grants write access to KV, R2 and Workers Routes, which this Worker does not use. If you start from it, remove every other permission and add D1.
+
+### The database
 
 The database must be named `linkwatt`. If you do not have one yet, create it with `npx wrangler d1 create linkwatt`. The workflow writes its id into `wrangler.jsonc` on the CI runner only. Keep the placeholder in the committed file.
+
+### Logs
+
+Wrangler prints the account id and the database id, so the workflow passes its output through [`scripts/redact.mjs`](../scripts/redact.mjs), which replaces them, and any email address, with `***`. The log still shows the address of your Worker, including your `workers.dev` subdomain.
 
 ### What a deployment keeps
 

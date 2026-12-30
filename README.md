@@ -169,9 +169,9 @@ Configure `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` for your Cloudflare Access appli
 
 ### Continuous deployment from GitHub
 
-To deploy your own instance on every push to `main`, add three repository secrets under **Settings → Secrets and variables → Actions**:
+To deploy your own instance on every push to `main` (pushes made in quick succession can share one deployment), add three repository secrets under **Settings → Secrets and variables → Actions**:
 
-- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token that can edit Workers and D1.
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token for your account with only **Workers Scripts → Edit** and **D1 → Edit**.
 - `CLOUDFLARE_ACCOUNT_ID`: your Cloudflare account id.
 - `D1_DATABASE_ID`: the id of your D1 database named `linkwatt`.
 
