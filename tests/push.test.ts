@@ -239,13 +239,14 @@ describe('sync routes', () => {
     const patched = await call('/api/sync/settings', 'PATCH', { consoDailyBudget: 1 })
     expect(patched.status).toBe(200)
     await call('/api/sync/settings', 'PATCH', { datasets: ['daily'] })
-    const expected = { consoDailyBudget: 1, datasets: ['daily'] }
+    const expected = { consoDailyBudget: 1, datasets: ['daily'], collectorDailyBudget: 3 }
     expect(await (await call('/api/sync/settings')).json()).toEqual(expected)
 
     for (const body of [
       { consoDailyBudget: 4 },
       { consoDailyBudget: -1 },
       { consoDailyBudget: null },
+      { collectorDailyBudget: 4 },
       { datasets: [] },
       { datasets: ['daily', 'daily'] },
       { datasets: ['gas'] },

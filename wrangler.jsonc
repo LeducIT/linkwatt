@@ -36,7 +36,7 @@
   },
   // Secrets, set with `npx wrangler secret put NAME` and never written here:
   //   ACCESS_TEAM_DOMAIN, ACCESS_AUD  Cloudflare Access application
-  //   CONSO_API_TOKEN, CONSO_PRM      Conso API token and 14-digit meter number, for the daily sync
+  //   CONSO_API_TOKEN, CONSO_PRM      optional, for the Worker's own calls to Conso API
   //   WEATHER_LAT, WEATHER_LON        optional, for daily temperatures
   // The last four are personal data. A deployment also overwrites the plain variables set in the
   // Cloudflare dashboard, but keeps secrets.

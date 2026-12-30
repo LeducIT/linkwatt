@@ -15,6 +15,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      # Before `npm ci`: the collector must run without node_modules. Without secrets it does nothing.
+      - run: node scripts/collector.ts
       - run: npm ci
       - run: npm run format:check
       - run: npm run typecheck

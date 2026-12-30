@@ -30,10 +30,10 @@
         "description": "Application Audience (AUD) tag of the Cloudflare Access application protecting Linkwatt."
       },
       "CONSO_API_TOKEN": {
-        "description": "Personal token from https://conso.boris.sh, used for the daily sync (3 calls per day at most). Leave empty to only push or import data."
+        "description": "Personal token from https://conso.boris.sh, used by the Worker's own daily sync (3 calls per day at most). Leave empty if GitHub Actions collects the data (recommended, see the README), or to only push or import."
       },
       "CONSO_PRM": {
-        "description": "14-digit number (PRM) of your Linky meter, as shown in your Enedis account. Leave empty to only push or import data."
+        "description": "14-digit number (PRM) of your Linky meter, as shown in your Enedis account. Leave empty if GitHub Actions collects the data (recommended, see the README), or to only push or import."
       },
       "WEATHER_LAT": {
         "description": "Optional latitude of your home in decimal degrees, for daily temperatures from Open-Meteo. Two decimals are enough."
