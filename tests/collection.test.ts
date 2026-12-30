@@ -231,6 +231,91 @@ describe('planCalls', () => {
     ])
   })
 
+  it('keeps a wanted partial day eligible for backfill', () => {
+    const state = silent(
+      400,
+      [],
+      [
+        [0, 200],
+        [201, 400],
+      ],
+    )
+    state.partial = new Uint8Array(400)
+    state.partial[200] = 1
+    expect(asked(state, 1)).toEqual([[200, 201]])
+  })
+
+  it('climbs above a probe whose trailing day(s) are empty, but stops at a full empty or failed week', () => {
+    // Probe [258, 265) returned days 258-263 with 264 waiting.
+    const trailingWaiting = silent(
+      400,
+      [[349, 370]],
+      [
+        [258, 264],
+        [370, 400],
+      ],
+    )
+    trailingWaiting.marks[264] = mark.waiting
+    expect(asked(trailingWaiting, 2)).toEqual([
+      [265, 272],
+      [251, 258],
+    ])
+
+    // Probe [258, 265) returned only day 258 (partial) with 259-264 waiting.
+    const firstDayOnly = silent(400, [[349, 370]], [stored])
+    firstDayOnly.marks.fill(mark.waiting, 258, 265)
+    firstDayOnly.partial = new Uint8Array(400)
+    firstDayOnly.partial[258] = 1
+    expect(asked(firstDayOnly, 2)).toEqual([
+      [265, 272],
+      [251, 258],
+    ])
+
+    // Probe [258, 265) returned days 258-263 with 264 marked empty (no_data).
+    const trailingEmpty = silent(
+      400,
+      [
+        [349, 370],
+        [264, 265],
+      ],
+      [
+        [258, 264],
+        [370, 400],
+      ],
+    )
+    expect(asked(trailingEmpty, 2)).toEqual([
+      [265, 272],
+      [251, 258],
+    ])
+
+    // Once [265, 272) comes back empty, climbing stops even with 264 waiting.
+    const emptyClimb = silent(
+      400,
+      [
+        [349, 370],
+        [265, 272],
+      ],
+      [
+        [258, 264],
+        [370, 400],
+      ],
+    )
+    emptyClimb.marks[264] = mark.waiting
+    expect(asked(emptyClimb, 1)).toEqual([[251, 258]])
+
+    // A failed full climb week [265, 272) (all 7 days waiting) is not skipped over to [272, 279).
+    const failedClimb = silent(
+      400,
+      [[349, 370]],
+      [
+        [258, 265],
+        [370, 400],
+      ],
+    )
+    failedClimb.marks.fill(mark.waiting, 265, 272)
+    expect(asked(failedClimb, 1)).toEqual([[251, 258]])
+  })
+
   it('stops above the data once a week is empty', () => {
     const found = silent(
       400,

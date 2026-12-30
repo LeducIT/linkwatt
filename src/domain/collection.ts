@@ -155,12 +155,12 @@ function backfillDay(days: DatasetDays): number {
     const state = marks[day]
     if (state === mark.present || partial?.[day]) {
       // Stored, completely or in part. After a silence, this is what a probe found.
-      if (silent >= SILENT_DAYS && marks[day + 1] === mark.wanted) {
-        let last = day + 1
-        while (last - day < CONSO_SPAN_DAYS[dataset] && marks[last + 1] === mark.wanted) last++
-        return last
+      if (silent >= SILENT_DAYS) {
+        const climb = climbAbove(days, day)
+        if (climb >= 0) return climb
       }
       silent = 0
+      if (state === mark.wanted) return day
     } else if (empty[day]) {
       silent++
       reached = day
@@ -175,6 +175,32 @@ function backfillDay(days: DatasetDays): number {
   // window moves past an earlier try.
   if (silent < SILENT_DAYS) return -1
   return newestDay(days, FLOOR_MARGIN_DAYS, wanted, reached - 1 - PROBE_SKIP_DAYS)
+}
+
+/**
+ * The newest wanted day of the week right above a probe that found data on `hit`, or -1.
+ *
+ * A probe can return data on its earlier days while leaving its trailing day(s) empty (`waiting`,
+ * `retry`, or `no_data`), so look across up to the remaining days of the probe week. A full empty
+ * or failed week above (`CONSO_SPAN_DAYS`) still stops the climb.
+ */
+function climbAbove(days: DatasetDays, hit: number): number {
+  const { dataset, marks, empty } = days
+  const span = CONSO_SPAN_DAYS[dataset]
+  let up = hit + 1
+  while (
+    up < marks.length &&
+    up - hit < span &&
+    (marks[up] === mark.waiting ||
+      marks[up] === mark.retry ||
+      (marks[up] === mark.unavailable && Boolean(empty[up])))
+  ) {
+    up++
+  }
+  if (up >= marks.length || marks[up] !== mark.wanted) return -1
+  let last = up
+  while (last - up + 1 < span && marks[last + 1] === mark.wanted) last++
+  return last
 }
 
 /**

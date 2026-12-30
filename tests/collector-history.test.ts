@@ -421,4 +421,75 @@ describe('history', () => {
     expect(next[0].lane).toBe('backfill')
     expect(next[0].end).toBe(addDays(probeEnd, -91))
   })
+
+  it('backfills a wanted partial load-curve day imported before collector_since', async () => {
+    await saveSyncSettings(db, { datasets: ['load_curve'] })
+    const start = addMonths(TODAY, -24)
+    const partialDay = addDays(TODAY, -120)
+    // Establish collector_since at yesterday, then import a complete history except one partial day.
+    await store('load_curve', addDays(TODAY, -1), TODAY)
+    expect((await coverage()).of('load_curve').since).toBe(addDays(TODAY, -1))
+    await store('load_curve', start, addDays(TODAY, -1), [partialDay])
+    const body = measure('load_curve', partialDay, addDays(partialDay, 1)) as {
+      grandeur: { points: object[] }[]
+    }
+    body.grandeur[0].points.splice(24)
+    await ingest(db, bundleSource('push', { load_curve: body } as Bundle))
+
+    const before = await coverage()
+    expect(before.of('load_curve').missingDays).toBe(1)
+    expect(before.next).toEqual([
+      { dataset: 'load_curve', lane: 'backfill', start: partialDay, end: addDays(partialDay, 1) },
+    ])
+
+    expect(await run(network().fetcher)).toBe(0)
+    expect((await coverage()).of('load_curve').missingDays).toBe(0)
+  })
+
+  it('climbs above a probe whose last day came back empty', async () => {
+    await saveSyncSettings(db, { datasets: ['load_curve'], collectorDailyBudget: 1 })
+    const first = addDays(TODAY, -40)
+    await store('load_curve', first, TODAY)
+    // 3 silent weeks immediately before `first` puts backfill into 3-month probing mode.
+    await db
+      .prepare(
+        `INSERT INTO conso_unavailable (dataset, reason, start, end_exclusive, recheck_on)
+         VALUES ('load_curve', 'no_data', ?1, ?2, ?3)`,
+      )
+      .bind(addDays(first, -21), first, addDays(TODAY, 90))
+      .run()
+
+    // First probe covers [probeStart, probeEnd); return data on its first 6 days, leaving its last
+    // day empty (waiting). Data continues above the probe in [probeEnd, probeEnd + 7).
+    const probeEnd = addDays(first, -21 - 84)
+    const probeStart = addDays(probeEnd, -7)
+    const emptyLastDay = addDays(probeEnd, -1)
+    const { calls, fetcher } = network({
+      conso: ({ start, end }) => {
+        if (start === probeStart && end === probeEnd) {
+          return Response.json(measure('load_curve', probeStart, emptyLastDay))
+        }
+        if (start === probeEnd && end === addDays(probeEnd, 7)) {
+          return Response.json(measure('load_curve', start, end))
+        }
+        return noData()
+      },
+    })
+
+    // Day 0: runs the probe [probeStart, probeEnd).
+    expect(await run(fetcher)).toBe(0)
+    expect(calls).toEqual([{ dataset: 'load_curve', start: probeStart, end: probeEnd }])
+
+    // Day 1: must climb to [probeEnd, probeEnd + 7) even though `emptyLastDay` is waiting.
+    await store('load_curve', TODAY, addDays(TODAY, 1))
+    vi.setSystemTime(at(addDays(TODAY, 1)))
+    expect((await coverage()).next).toEqual([
+      { dataset: 'load_curve', lane: 'backfill', start: probeEnd, end: addDays(probeEnd, 7) },
+    ])
+    expect(await run(fetcher)).toBe(0)
+    const climbed = await rows<{ date: string }>(
+      `SELECT date FROM day WHERE curve_rev > 0 AND date >= '${probeEnd}' AND date < '${addDays(probeEnd, 7)}' ORDER BY date`,
+    )
+    expect(climbed.map(({ date }) => date)).toEqual(eachDate(probeEnd, addDays(probeEnd, 7)))
+  })
 })
