@@ -12,6 +12,13 @@ export type { Bindings, Variables }
 
 const app = new Hono<AppEnv>()
 
+// Registered before the middlewares below, so that the static page keeps its own cache headers.
+app.get('/', (c) => {
+  if (c.env.ROOT_REDIRECT_TO_APP?.trim() !== '1') return c.env.ASSETS.fetch(c.req.raw)
+  c.header('Cache-Control', 'no-store')
+  return c.redirect('/app', 302)
+})
+
 app.use('*', async (c, next) => {
   c.header('Cache-Control', 'no-store')
   await next()

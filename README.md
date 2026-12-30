@@ -22,10 +22,11 @@ npm run format:check
 npm run typecheck
 npm test
 npm run build
+npm run build:site
 npm run test:e2e
 ```
 
-GitHub Actions runs these five commands on every pull request. The `npm test` tests run the Worker on workerd with a real local D1, through Miniflare. They never reach the network. `npm run test:e2e` checks the dashboard in headless Chromium, against a mocked API or the real Worker on an invented history; install the browser once with `npx playwright install chromium`.
+GitHub Actions runs these six commands on every pull request. The `npm test` tests run the Worker on workerd with a real local D1, through Miniflare. They never reach the network. `npm run test:e2e` checks the dashboard in headless Chromium, against a mocked API or the real Worker on an invented history; install the browser once with `npx playwright install chromium`.
 
 | Path                      | Content                                                                     |
 | ------------------------- | --------------------------------------------------------------------------- |
@@ -37,6 +38,7 @@ GitHub Actions runs these five commands on every pull request. The `npm test` te
 | `src/worker/consumption/` | Day rollup, and the read-only API                                           |
 | `scripts/`                | `npm run import`: history import. `collector.ts`: external daily collector  |
 | `src/ui/`                 | React app, built by Vite into `dist/client`                                 |
+| `wrangler.site.jsonc`     | Optional static-only Worker for the public page, built into `dist/site`     |
 | `migrations/`             | D1 schema                                                                   |
 
 ## Public site
@@ -45,13 +47,18 @@ Wrangler serves the Vite build at `/`. The page starts in French and follows the
 
 The page is public at the Worker. A hostname-wide Cloudflare Access application can still require sign-in before requests reach it. The Deploy button targets the repository’s default branch, which can differ from this development version.
 
+Two options separate the page from a private instance. Both are off by default:
+
+- **Host the page on its own.** `npm run deploy:site` publishes it as a second, static-only Worker (`linkwatt-site`) without database, secret, cron or dashboard. To deploy it from GitHub, set the repository variable `DEPLOY_PUBLIC_SITE=true`. See [docs/deploy.md](docs/deploy.md#hosting-the-public-site-separately).
+- **Open the dashboard at `/`.** Set the Worker secret `ROOT_REDIRECT_TO_APP` to `1` and your instance redirects `/` to `/app`. See [docs/deploy.md](docs/deploy.md#opening-the-dashboard-at-).
+
 View the default French page on desktop ([light](docs/screenshots/desktop-light.png), [dark](docs/screenshots/desktop-dark.png)) or mobile ([light](docs/screenshots/mobile-light.png), [dark](docs/screenshots/mobile-dark.png)).
 
 ## Authentication
 
 Linkwatt fails closed on every protected route when authentication is missing, invalid or misconfigured:
 
-- **Public routes**: `/`, `/demo/*`, `/api/health`, `/api/demo/*`.
+- **Public routes**: `/` (or its [redirect to `/app`](docs/deploy.md#opening-the-dashboard-at-)), `/demo/*`, `/api/health`, `/api/demo/*`.
 - **Cloudflare Access** (`Cf-Access-Jwt-Assertion` header or `CF_Authorization` cookie): verified with Web Crypto (`RS256`) against `https://<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` (cached for 5 minutes, refreshed on an unknown `kid` at most every 30 seconds, abandoned after 5 seconds if the endpoint does not answer), validating signature, `aud`, `iss`, `exp` and `nbf`. Required for settings, sync, token management (`/api/tokens`) and write routes.
 - **API / MCP Bearer tokens** (`Authorization: Bearer lw_...`): SHA-256 hashed in D1 (`api_token`, never stored in plaintext) and verified in constant time. `read` tokens access read-only `/api/*` and `/mcp` routes; `push` tokens are scoped to `POST /api/ingest/*` and `GET /api/ingest/coverage`, which holds no measure.
 - **Local dev bypass**: setting `DEV_AUTH_BYPASS=1` in `.dev.vars` bypasses Cloudflare Access only on loopback requests (`localhost`, `127.0.0.1`, `::1`) and only when `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are unset.
@@ -293,7 +300,7 @@ To deploy your own instance on every push to `main` (pushes made in quick succes
 - `CLOUDFLARE_ACCOUNT_ID`: your Cloudflare account id.
 - `D1_DATABASE_ID`: the id of your D1 database named `linkwatt`.
 
-The workflow applies the D1 migrations and deploys the Worker. It does not set Worker secrets and keeps the existing ones, as well as a custom domain attached in the Cloudflare dashboard. See [docs/deploy.md](docs/deploy.md).
+The workflow applies the D1 migrations and deploys the Worker, then the [public site](#public-site) if you opted in. It does not set Worker secrets and keeps the existing ones, as well as a custom domain attached in the Cloudflare dashboard. See [docs/deploy.md](docs/deploy.md).
 
 ### Letting Bearer clients through Access
 

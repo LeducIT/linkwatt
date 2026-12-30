@@ -17,7 +17,8 @@
     "directory": "./dist/client",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api", "/api/*", "/mcp", "/mcp/*", "/app", "/app/*", "/app.html"],
+    // "/" only for ROOT_REDIRECT_TO_APP: without it, the Worker returns the static page as is.
+    "run_worker_first": ["/", "/api", "/api/*", "/mcp", "/mcp/*", "/app", "/app/*", "/app.html"],
   },
   "d1_databases": [
     {
@@ -38,8 +39,9 @@
   //   ACCESS_TEAM_DOMAIN, ACCESS_AUD  Cloudflare Access application
   //   CONSO_API_TOKEN, CONSO_PRM      optional, for the Worker's own calls to Conso API
   //   WEATHER_LAT, WEATHER_LON        optional, for daily temperatures
-  // The last four are personal data. A deployment also overwrites the plain variables set in the
-  // Cloudflare dashboard, but keeps secrets.
+  //   ROOT_REDIRECT_TO_APP            optional, 1 to open the dashboard at /
+  // The Conso API and weather ones are personal data. A deployment also overwrites the plain
+  // variables set in the Cloudflare dashboard, but keeps secrets.
   "vars": {
     "CONSO_API_BASE": "https://conso.boris.sh",
   },

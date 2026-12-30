@@ -14,6 +14,7 @@ export type Bindings = {
   CONSO_PRM?: string
   WEATHER_LAT?: string
   WEATHER_LON?: string
+  ROOT_REDIRECT_TO_APP?: string
 }
 
 export type AuthPrincipal =

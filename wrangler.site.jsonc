@@ -1,0 +1,15 @@
+// The public presentation site alone, hosted apart from a private instance. Optional: an instance
+// does not need it. Static files only: no code, database, secret or cron. Deploy with
+// `npm run deploy:site`, see docs/deploy.md.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "linkwatt-site",
+  "compatibility_date": "2026-12-16",
+  "workers_dev": true,
+  "preview_urls": true,
+  "assets": {
+    "directory": "./dist/site",
+    // Every path that is not a file of the site answers 404, /app and /api included.
+    "not_found_handling": "none",
+  },
+}
