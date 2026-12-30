@@ -310,6 +310,40 @@ describe('dates and times', () => {
     await click(find('.contract .primary'))
     expect(JSON.parse(sent('PATCH')[0].body!).tariff.validFrom).toBe('2027-02-01')
   })
+
+  it('validates export date bounds and requests valid ranges as ISO days', async () => {
+    if (!HTMLDialogElement.prototype.showModal) {
+      HTMLDialogElement.prototype.showModal = function () {
+        this.setAttribute('open', '')
+      }
+    }
+    await render('/app')
+    await click(find('.tools .primary'))
+    const [from, to] = [
+      ...find('dialog').querySelectorAll<HTMLInputElement>('.date-input input[type="text"]'),
+    ]
+    expect(from.value).toMatch(/^\d{2}\/\d{2}\/\d{4}$/)
+    expect(to.value).toMatch(/^\d{2}\/\d{2}\/\d{4}$/)
+
+    // Reversed range: "Au" rejects a day earlier than "Du".
+    type(from, '15/01/2024')
+    type(to, '10/01/2024')
+    expect(to.validationMessage).toBe('Date minimale : 15/01/2024')
+
+    // Future date: rejected by max={parisToday()}.
+    type(to, '31/12/2099')
+    expect(to.validationMessage).toMatch(/^Date maximale : \d{2}\/\d{2}\/\d{4}$/)
+
+    // Valid range: submits ISO days to /api/readings.
+    type(from, '05/01/2024')
+    type(to, '10/01/2024')
+    expect(from.checkValidity()).toBe(true)
+    expect(to.checkValidity()).toBe(true)
+    await click(find('dialog .primary'))
+    expect(requests.some((r) => r.url === '/api/readings?kind=days&from=2024-01-05&to=2024-01-10')).toBe(
+      true,
+    )
+  })
 })
 
 describe('layout and theme', () => {
