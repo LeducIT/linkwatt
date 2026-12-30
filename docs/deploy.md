@@ -33,7 +33,7 @@ The database must be named `linkwatt`. If you do not have one yet, create it wit
 
 ### Logs
 
-Wrangler prints the account id and the database id, so the workflow passes its output through [`scripts/redact.mjs`](../scripts/redact.mjs), which replaces them, and any email address, with `***`. The log still shows the address of your Worker, including your `workers.dev` subdomain.
+Wrangler prints the account id and the database id, so the workflow passes its output through [`scripts/redact.mjs`](../scripts/redact.mjs), which replaces them, and any email address, with `***`. After an authentication error, Wrangler also reports the accounts behind the token, with their names, ids and your roles: the filter hides everything from that report on. The API error above it stays, and the step still fails. To read the report, run `npx wrangler whoami` on your machine. The log still shows the address of your Worker, including your `workers.dev` subdomain.
 
 ### What a deployment keeps
 

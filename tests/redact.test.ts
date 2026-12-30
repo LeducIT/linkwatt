@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
@@ -30,6 +30,32 @@ describe('scripts/redact.mjs', () => {
     expect(redact("someone@example.com's Account, wrangler@4.177.0", env)).toBe(
       "***'s Account, wrangler@4.177.0\n",
     )
+  })
+
+  it('cuts the account report after an authentication error and keeps the failure', () => {
+    const error = [
+      '✘ [ERROR] A request to the Cloudflare API (/accounts/***/workers/services/linkwatt) failed.',
+      '',
+      '  Authentication error [code: 10000]',
+      '',
+    ].join('\n')
+    const report = [
+      'Getting User settings...',
+      '👋 You are logged in with an User API Token.',
+      '│ Account Name   │ Account ID                       │',
+      '│ Example Person │ 0123456789abcdef0123456789abcdef │',
+      '🎢 Membership roles in "Example Person": Contact account super admin to change your permissions.',
+      '- Super Administrator - All Privileges',
+      '',
+    ].join('\n')
+    // The same pipeline as the workflow, with a command that fails.
+    const result = spawnSync(
+      'bash',
+      ['-c', 'set -o pipefail; { cat; exit 1; } | "$0" "$1"', process.execPath, script],
+      { input: error + report, env: { ...env, PATH: process.env.PATH }, encoding: 'utf8' },
+    )
+    expect(result.status).toBe(1)
+    expect(result.stdout).toBe(error + "(Wrangler's account report is hidden)\n")
   })
 
   it('leaves the output unchanged without ids', () => {
