@@ -99,19 +99,77 @@ describe('dashboard section', () => {
 
   it('warns of a possible change above the threshold', async () => {
     await show({ warningMultiple: 1 }, steady())
-    expect(text('.notice')).toMatch(/pourraient changer.*70 €.*dépasse 1 fois.*60,00 €.*possibilité/)
+    expect(text('.notice')).toMatch(
+      /pourraient changer.*70 €.*dépasse la mensualité \(60,00 €\).*possibilité/,
+    )
     act(() => root!.unmount())
     await show({ warningMultiple: 1 }, steady(), true)
-    expect(text('.notice')).toMatch(/could change.*exceeds the monthly instalment.*only a possibility/)
+    expect(text('.notice')).toMatch(
+      /could change.*exceeds the monthly instalment \(60\.00 €\).*only a possibility/,
+    )
+    act(() => root!.unmount())
+    await show({ warningMultiple: 0.996 }, steady())
+    expect(text('.notice')).toMatch(/pourraient changer.*dépasse le seuil d’alerte \(59,76 €\)/)
+    act(() => root!.unmount())
+    await show({ warningMultiple: 0.996 }, steady(), true)
+    expect(text('.notice')).toMatch(/could change.*exceeds the warning threshold \(59\.76 €\)/)
+    act(() => root!.unmount())
+    await show({ warningMultiple: 1.004 }, steady())
+    expect(text('.notice')).toMatch(/pourraient changer.*dépasse le seuil d’alerte \(60,24 €\)/)
     act(() => root!.unmount())
     await show({ warningMultiple: 1.004 }, steady(), true)
-    expect(text('.notice')).toMatch(/could change.*exceeds the monthly instalment/)
+    expect(text('.notice')).toMatch(/could change.*exceeds the warning threshold \(60\.24 €\)/)
+    act(() => root!.unmount())
+    await show({ warningMultiple: 1.04 }, steady())
+    expect(text('.notice')).toMatch(/pourraient changer.*dépasse 1,04 fois la mensualité \(62,40 €\)/)
     act(() => root!.unmount())
     await show({ warningMultiple: 1.04 }, steady(), true)
-    expect(text('.notice')).toMatch(/could change.*exceeds 1\.04 times the monthly instalment/)
+    expect(text('.notice')).toMatch(
+      /could change.*exceeds 1\.04 times the monthly instalment \(62\.40 €\)/,
+    )
     act(() => root!.unmount())
     await show({ warningMultiple: 1.1 }, steady(), true)
-    expect(text('.notice')).toMatch(/could change.*exceeds 1\.1 times the monthly instalment/)
+    expect(text('.notice')).toMatch(
+      /could change.*exceeds 1\.1 times the monthly instalment \(66\.00 €\)/,
+    )
+    act(() => root!.unmount())
+
+    // 0.996 × 500 € = 498 € threshold, with 499 € balance: never labels 498 € as the 500 € instalment.
+    const nearUnitPlan = {
+      ...plan,
+      warningMultiple: 0.996,
+      instalments: generateInstalments('2025-09-05', 11, 500),
+    }
+    const baseForecast = forecastBilling(nearUnitPlan, TODAY, steady())
+    const nearUnitForecast = {
+      ...baseForecast,
+      balance: { low: 450, value: 499, high: 550 },
+      warning: { multiple: 0.996, limitEur: 498, exceeded: true },
+    }
+    reply = () => ({ body: { plan: nearUnitPlan, forecast: nearUnitForecast } })
+    await render(<Billing />)
+    expect(text('.notice')).toContain('499 €) dépasse le seuil d’alerte (498,00 €)')
+    expect(text('.notice')).not.toContain('1 fois la mensualité')
+    act(() => root!.unmount())
+    await render(<Billing />, true)
+    expect(text('.notice')).toContain('499 €) exceeds the warning threshold (498.00 €)')
+    expect(text('.notice')).not.toContain('exceeds the monthly instalment')
+    act(() => root!.unmount())
+
+    // 1.996 × 500 € = 998 € threshold, with 999 € balance: never labels 998 € as 2× the 500 € instalment.
+    const nearTwoForecast = {
+      ...baseForecast,
+      balance: { low: 950, value: 999, high: 1050 },
+      warning: { multiple: 1.996, limitEur: 998, exceeded: true },
+    }
+    reply = () => ({
+      body: { plan: { ...nearUnitPlan, warningMultiple: 1.996 }, forecast: nearTwoForecast },
+    })
+    await render(<Billing />)
+    expect(text('.notice')).toContain('999 €) dépasse le seuil d’alerte (998,00 €)')
+    act(() => root!.unmount())
+    await render(<Billing />, true)
+    expect(text('.notice')).toContain('999 €) exceeds the warning threshold (998.00 €)')
   })
 
   it('says that a short history makes a rough estimate', async () => {

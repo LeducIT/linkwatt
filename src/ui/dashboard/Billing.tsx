@@ -670,7 +670,20 @@ function Basis({ plan, forecast: f }: Props) {
 function Messages({ plan, forecast: f }: Props) {
   const { en, number, count, fullDate, eur, about } = useAmounts()
   const { usage, missing, warning, phase, balance, tariff } = f
+  const exactMultiple = Math.round(warning.multiple * 100) / 100 === warning.multiple
   const multiple = number(warning.multiple, 2)
+  const threshold =
+    warning.multiple === 1
+      ? en
+        ? 'the monthly instalment'
+        : 'la mensualité'
+      : !exactMultiple || multiple === '1'
+        ? en
+          ? 'the warning threshold'
+          : 'le seuil d’alerte'
+        : en
+          ? `${multiple} times the monthly instalment`
+          : `${multiple} fois la mensualité`
   const link = (
     <a className="link" href="/app/settings">
       {en ? 'Open settings' : 'Ouvrir les réglages'}
@@ -686,8 +699,8 @@ function Messages({ plan, forecast: f }: Props) {
           </h3>
           <p>
             {en
-              ? `The estimated amount to pay (${about(balance.value)}) exceeds ${multiple === '1' ? 'the monthly instalment' : `${multiple} times the monthly instalment`} (${eur(warning.limitEur)}). Some suppliers adjust instalments during the year above such a level. This is only a possibility, based on an estimate.`
-              : `Le montant à payer estimé (${about(balance.value)}) dépasse ${multiple} fois la mensualité (${eur(warning.limitEur)}). Certains fournisseurs ajustent les mensualités en cours d’année au-delà d’un tel niveau. Ce n’est qu’une possibilité, fondée sur une estimation.`}
+              ? `The estimated amount to pay (${about(balance.value)}) exceeds ${threshold} (${eur(warning.limitEur)}). Some suppliers adjust instalments during the year above such a level. This is only a possibility, based on an estimate.`
+              : `Le montant à payer estimé (${about(balance.value)}) dépasse ${threshold} (${eur(warning.limitEur)}). Certains fournisseurs ajustent les mensualités en cours d’année au-delà d’un tel niveau. Ce n’est qu’une possibilité, fondée sur une estimation.`}
           </p>
         </section>
       )}
