@@ -24,6 +24,52 @@ it('serves the French public site metadata without authentication or outbound re
   expect(worker.outbound).toEqual([])
 })
 
+it('serves / as a plain static page by default, and revalidates it', async () => {
+  const response = await call('/')
+  expect(response.headers.get('cache-control')).not.toContain('no-store')
+  const etag = response.headers.get('etag')!
+  expect(etag).toBeTruthy()
+  const again = await worker.mf.dispatchFetch('http://localhost/', {
+    headers: { 'If-None-Match': etag },
+  })
+  expect(again.status).toBe(304)
+  expect((await call('/', 'HEAD')).status).toBe(200)
+})
+
+it.each(['', '0', 'true'])(
+  'keeps the public page at / with ROOT_REDIRECT_TO_APP=%j',
+  async (v) => {
+    const other = await startWorker({ bindings: { ROOT_REDIRECT_TO_APP: v } })
+    try {
+      const response = await other.mf.dispatchFetch('http://localhost/', { redirect: 'manual' })
+      expect(response.status).toBe(200)
+    } finally {
+      await other.stop()
+    }
+  },
+  60_000,
+)
+
+it('redirects only / to the dashboard with ROOT_REDIRECT_TO_APP=1', async () => {
+  const redirecting = await startWorker({ bindings: { ROOT_REDIRECT_TO_APP: '1' } })
+  try {
+    const visit = (path: string, method = 'GET') =>
+      redirecting.mf.dispatchFetch('http://localhost' + path, { method, redirect: 'manual' })
+    for (const method of ['GET', 'HEAD']) {
+      const response = await visit('/', method)
+      expect(response.status).toBe(302)
+      expect(response.headers.get('location')).toBe('/app')
+      expect(response.headers.get('cache-control')).toBe('no-store')
+    }
+    // The dashboard stays protected, the rest is as before.
+    expect((await visit('/app')).status).toBe(401)
+    expect((await visit('/', 'POST')).status).toBe(401)
+    expect((await visit('/dashboard')).status).toBe(200)
+  } finally {
+    await redirecting.stop()
+  }
+}, 60_000)
+
 it('keeps serving the SPA shell on other UI routes', async () => {
   for (const path of ['/demo', '/demo/overview', '/dashboard']) {
     const response = await call(path)
@@ -96,6 +142,7 @@ it('keeps what the Deploy to Cloudflare button and MCP routing rely on', () => {
   const config = unstable_readConfig({ config: 'wrangler.jsonc' })
   expect(config.workers_dev).toBe(true)
   expect(config.assets?.run_worker_first).toEqual([
+    '/',
     '/api',
     '/api/*',
     '/mcp',
