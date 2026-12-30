@@ -286,6 +286,18 @@ describe('day view', () => {
     await click(button('€'))
     expect(text('.consumption')).toContain('La consommation reste affichée en kWh.')
   })
+
+  it('uses kW when an unpriced day has a load curve, in both languages', async () => {
+    const home = { tariffs: [], curves: curves('2026-04-20', '2026-04-21') }
+    await open(home, 'day', '2026-04-20')
+    await click(button('€'))
+    expect(text('.consumption')).toContain('La consommation reste affichée en kW.')
+    act(() => root!.unmount())
+    vi.stubGlobal('localStorage', { language: 'en' })
+    await open(home, 'day', '2026-04-20')
+    await click(button('€'))
+    expect(text('.consumption')).toContain('Consumption is still shown in kW.')
+  })
 })
 
 describe('mixed periods', () => {
@@ -381,6 +393,13 @@ describe('mixed periods', () => {
     expect(document.querySelector('main .metrics')!.textContent).not.toContain('Estimation')
     expect(text('.split')).not.toContain('Estimation')
     expect(statuses().slice(0, 2)).toEqual(['total', 'total'])
+  })
+
+  it('adds no trailing space when daily-only days are not before the first curve', async () => {
+    await open({ totals: totals('2026-04-01', '2026-05-01') }, 'month', '2026-04-15')
+    const items = all('.notice p, .notice li').map((el) => el.textContent ?? '')
+    expect(items.some((line) => line === 'Seuls les totaux journaliers sont connus.')).toBe(true)
+    expect(items.every((line) => !line.endsWith(' '))).toBe(true)
   })
 
   it('estimates Tempo days the same way, and explains an unknown colour', async () => {

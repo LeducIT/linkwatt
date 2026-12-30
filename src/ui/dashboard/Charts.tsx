@@ -578,7 +578,7 @@ export function Consumption({
           {en ? 'Prices unavailable' : 'Prix indisponibles'}
           {gap && (en ? ': ' : ' : ') + gap[0].toLowerCase() + gap.slice(1)}.{' '}
           {en
-            ? 'Consumption is still shown in kWh.'
+            ? `Consumption is still shown in ${curve ? 'kW' : 'kWh'}.`
             : `La consommation reste affichée en ${curve ? 'kW' : 'kWh'}.`}
         </State>
       ) : curve ? (

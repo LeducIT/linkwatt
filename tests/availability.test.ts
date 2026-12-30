@@ -258,6 +258,12 @@ describe('an incomplete history', () => {
     expect(JSON.parse(text).collection.failing).toBe(true)
     expect(text).not.toContain('private')
   })
+
+  it('does not report a stale collector error when collection is off', async () => {
+    await run("UPDATE sync_job SET status = 'error', source = 'collector'")
+    const { collection } = await get('month', '2025-10-01')
+    expect(collection).toMatchObject({ status: 'off', failing: false })
+  })
 })
 
 it('counts on the Worker for two weeks only, and not on a day it gave up', async () => {

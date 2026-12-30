@@ -149,3 +149,35 @@ for (const [device, viewport] of Object.entries({
     })
   })
 }
+
+test('unpriced hatching differs from missing hatching in light and dark mode', async ({ page }) => {
+  await open(page)
+  await view(page, 'Année')
+  await pick(page, '2025-11-20')
+  await view(page, '€')
+  await expect(slots(page, 'unpriced')).toHaveCount(1)
+  await expect(slots(page, 'missing')).toHaveCount(9)
+
+  const backgrounds = () =>
+    page.evaluate(() => {
+      const bg = (sel: string) => getComputedStyle(document.querySelector(sel)!).backgroundImage
+      return {
+        missingSlot: bg('.slot.is-missing'),
+        unpricedSlot: bg('.slot.is-unpriced'),
+        missingSwatch: bg('.swatch.is-missing'),
+        unpricedSwatch: bg('.swatch.is-unpriced'),
+      }
+    })
+
+  const light = await backgrounds()
+  expect(light.unpricedSlot).toBe(light.unpricedSwatch)
+  expect(light.unpricedSlot).not.toBe(light.missingSlot)
+  expect(light.unpricedSwatch).not.toBe(light.missingSwatch)
+
+  await page.getByRole('button', { name: 'Mode sombre' }).click()
+  const dark = await backgrounds()
+  expect(dark.unpricedSlot).toBe(dark.unpricedSwatch)
+  expect(dark.unpricedSlot).not.toBe(dark.missingSlot)
+  expect(dark.unpricedSwatch).not.toBe(dark.missingSwatch)
+  expect(dark.unpricedSlot).not.toBe(light.unpricedSlot)
+})

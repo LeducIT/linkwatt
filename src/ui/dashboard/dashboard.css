@@ -17,7 +17,6 @@
   --tint: light-dark(#e2f8ee, #183d32);
   /* Hatching always means "no reading": a plain colour would look like a low value. */
   --hatch: color-mix(in srgb, var(--muted) 42%, transparent);
-  --missing: repeating-linear-gradient(135deg, var(--hatch) 0 1.5px, transparent 1.5px 6px);
   --shadow: 0 2px 3px #0e312706;
   /* Tariff bands: each keeps 3:1 against the card and stays apart from its peak colour. */
   --hp: light-dark(#00684c, #25c597);
@@ -531,7 +530,7 @@ dl > div,
 .matrix .is-missing,
 .swatch.is-missing,
 .swatch.is-unpriced {
-  background: var(--missing);
+  background: repeating-linear-gradient(135deg, var(--hatch) 0 1.5px, transparent 1.5px 6px);
 }
 .slot.is-partial .bar > div,
 .swatch.is-partial {

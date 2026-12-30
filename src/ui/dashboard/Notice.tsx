@@ -110,11 +110,11 @@ function coverage(
         : `Seul le total journalier est connu pour ${count(c.dailyOnlyDays)}`
     lines.push(
       what +
-        '. ' +
+        '.' +
         (beforeCurve
           ? en
-            ? `Hourly detail is not available before ${fullDate(firstCurve)}.`
-            : `Détail horaire indisponible avant le ${fullDate(firstCurve)}.`
+            ? ` Hourly detail is not available before ${fullDate(firstCurve)}.`
+            : ` Détail horaire indisponible avant le ${fullDate(firstCurve)}.`
           : ''),
     )
   }

@@ -80,9 +80,12 @@ async function findSource(env: Bindings, now: Date): Promise<Source> {
     caller,
     status,
     enabled: new Set(settings.datasets),
-    failing: rows.some(
-      (job) => settings.datasets.includes(job.dataset) && job.status === 'error' && job.source === name,
-    ),
+    failing:
+      caller !== null &&
+      rows.some(
+        (job) =>
+          settings.datasets.includes(job.dataset) && job.status === 'error' && job.source === name,
+      ),
   }
 }
 
