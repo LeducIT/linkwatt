@@ -7,14 +7,14 @@ import { alerts, api, knownDays, lastKnowableDay, useData, type Summary } from '
 import { Icon, State, useLocale, useMedia } from './common'
 import { Empty, Notice, priceGap, type Show } from './Notice'
 
-function Metric({
+export function Metric({
   icon,
   title,
   value,
   unit,
   children,
 }: {
-  icon: 'bolt' | 'euro' | 'peak' | 'moon'
+  icon: 'bolt' | 'euro' | 'peak' | 'moon' | 'trend' | 'calendar'
   title: string
   value: string | null
   unit: string
@@ -22,7 +22,8 @@ function Metric({
 }) {
   const { number } = useLocale()
   return (
-    <section className={'card metric ' + icon}>
+    // `calendar` is already the class of the date picker.
+    <section className={'card metric ' + (icon === 'calendar' ? 'debit' : icon)}>
       <h2>
         <span className="badge-icon">
           <Icon name={icon} />

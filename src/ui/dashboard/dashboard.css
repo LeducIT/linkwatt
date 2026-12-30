@@ -56,7 +56,8 @@ h3,
 p,
 dl,
 dd,
-fieldset {
+fieldset,
+h4 {
   margin: 0;
 }
 main.wrap {
@@ -833,6 +834,142 @@ summary {
   align-self: center;
   margin-top: 6px;
 }
+.billing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 40px;
+}
+.billing > p {
+  margin: -8px 0 0;
+}
+.billing > .row h2 {
+  font-size: 1.4rem;
+}
+.title {
+  font-size: 1.12rem;
+  font-weight: 780;
+  letter-spacing: -0.025em;
+}
+.title svg {
+  color: var(--accent);
+}
+.notice .title svg {
+  color: light-dark(#b16400, #ffc260);
+}
+h4 {
+  font-size: 0.95rem;
+  font-weight: 760;
+}
+.figure {
+  display: block;
+  font-size: 1.5rem;
+  font-weight: 780;
+  letter-spacing: -0.04em;
+}
+.billing .bill > p {
+  margin: 0 0 16px;
+}
+.billing .forecast p {
+  margin: 0;
+}
+.basis p {
+  margin-top: 12px;
+}
+.billing .forecast p + h4 {
+  margin-top: 16px;
+}
+.energy .comparison {
+  margin: 16px 0 0;
+}
+.energy .comparison p {
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.energy .comparison > div .track div {
+  background: var(--green);
+}
+i.line {
+  width: 22px;
+  height: 0;
+  border-radius: 0;
+  border-top: 3px solid currentColor;
+}
+i.dashed {
+  border-top-style: dashed;
+}
+.swatch.band {
+  background: color-mix(in srgb, var(--green) 25%, var(--surface));
+}
+.table {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+th,
+td {
+  text-align: right;
+  padding: 7px 0 7px 14px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+th {
+  font-weight: 680;
+  color: var(--muted);
+}
+th:first-child {
+  text-align: left;
+  padding-left: 0;
+}
+.invite {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+  padding-block: 34px;
+}
+.invite p {
+  max-width: 34rem;
+  margin: 0 0 8px;
+}
+.plan {
+  scroll-margin-top: 16px;
+}
+.plan .fields {
+  align-items: end;
+}
+.plan h3 + p {
+  margin-top: 0;
+}
+.generator {
+  background: var(--soft);
+  border-radius: 12px;
+  padding: 15px;
+}
+.instalments {
+  display: grid;
+  gap: 14px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.instalment {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) auto;
+  align-items: end;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 14px;
+}
+.instalment .field {
+  grid-column: 1 / -1;
+}
+.danger {
+  color: light-dark(#a8243c, #ff9c99);
+}
 dialog {
   max-width: min(430px, 94%);
   padding: 24px;
@@ -946,7 +1083,22 @@ input:read-only {
     margin-left: 40px;
   }
 }
+@media (min-width: 640px) {
+  .instalment {
+    grid-template-columns: minmax(12rem, 1.3fr) minmax(6rem, 0.8fr) minmax(9rem, 1fr) auto;
+  }
+  .instalment .field {
+    grid-column: auto;
+  }
+}
 @media (min-width: 740px) {
+  .settings > .plan {
+    grid-column: 1 / -1;
+  }
+  .billing {
+    gap: 19px;
+    margin-top: 48px;
+  }
   .wrap {
     width: calc(100% - 72px);
   }
@@ -1055,6 +1207,9 @@ input:read-only {
   }
 }
 @media (max-width: 519px) {
+  .fields .wide {
+    grid-column: 1 / -1;
+  }
   .tick:nth-of-type(odd) {
     visibility: hidden;
   }

@@ -12,7 +12,7 @@ Read-only JSON routes. An AI assistant can use the [MCP server](mcp.md) instead.
 | `GET /api/readings`     | Access or `read` token | Stored days or intervals of a range                     |
 | `GET /api/availability` | Access or `read` token | What is stored around a period, and why the rest is not |
 
-The sync routes and the push endpoint are described in [sync.md](sync.md).
+The [billing routes](#billing) are private and also write. The sync routes and the push endpoint are described in [sync.md](sync.md).
 
 ```sh
 curl -H "Authorization: Bearer $LINKWATT_TOKEN" \
@@ -215,3 +215,108 @@ Same parameters as `/api/anomalies`. Returns `{ "days": [...] }`, with only the 
 | `hdd`                   | number or null | Heating degree days, base 18 °C            |
 
 The data comes from [Open-Meteo](https://open-meteo.com/) under CC BY 4.0: credit it where you show it.
+
+## Billing
+
+What the supplier charges in advance, and an estimate of the true-up. The [README](../README.md#instalments-and-true-up) explains the rules. This is private financial data: `read` and `push` tokens are refused.
+
+| Route                          | Access                    | Purpose                                    |
+| ------------------------------ | ------------------------- | ------------------------------------------ |
+| `GET /api/billing`             | Access                    | The plan and its forecast                  |
+| `GET /api/settings/billing`    | Access                    | `{ "plan": ... }`, null without a plan     |
+| `PUT /api/settings/billing`    | Access                    | Replace the whole plan                     |
+| `DELETE /api/settings/billing` | Access                    | Remove the plan and its instalments        |
+| `PUT /api/ingest/billing`      | Access or `billing` token | Replace the whole plan. Reads nothing back |
+
+### The plan
+
+```json
+{
+  "supplier": "Example Energy",
+  "periodStart": "2030-03-01",
+  "trueUpDate": "2031-03-01",
+  "estimatedKwh": 4200,
+  "warningMultiple": 2,
+  "usageSince": null,
+  "instalments": [
+    { "date": "2030-03-10", "amountEur": 75.5, "paid": true },
+    { "date": "2030-04-10", "amountEur": 75.5 }
+  ]
+}
+```
+
+| Field             | Type           | Default | Description                                                                                   |
+| ----------------- | -------------- | ------- | --------------------------------------------------------------------------------------------- |
+| `supplier`        | string or null | null    | At most 80 characters                                                                         |
+| `periodStart`     | date           |         | First day of consumption                                                                      |
+| `trueUpDate`      | date           |         | Day of the true-up, **not included** in the period. At most 400 days after `periodStart`      |
+| `estimatedKwh`    | number         |         | The supplier's estimate for the whole period                                                  |
+| `warningMultiple` | number         | 2       | Warn when the amount to pay exceeds this many monthly instalments, from 0.1 to 100            |
+| `usageSince`      | date or null   | null    | Ignore earlier usage for the days to come. Null: detected automatically. Not in the future    |
+| `instalments`     | array          |         | 1 to 60, in any order, with different dates from `periodStart` to the day before `trueUpDate` |
+| `amountEur`       | number         |         | Above 0, in whole cents                                                                       |
+| `paid`            | boolean, null  | null    | `true`: recorded as paid. `false`: unpaid. Null: assumed to be paid once its date has passed  |
+
+A `PUT` replaces everything in one transaction: optional fields that are left out go back to their default, including `usageSince` and the `paid` flags set in the settings page. Sending the same plan twice changes nothing. It answers `{ "ok": true, "instalments": 2 }`.
+
+| Status       | Meaning                                                                                 |
+| ------------ | --------------------------------------------------------------------------------------- |
+| `400`        | Invalid plan. The message names the field and the rule. The stored plan does not change |
+| `401`, `403` | No valid authentication, a token without the `billing` scope, or a cross-site request   |
+| `413`, `415` | More than 16 KiB, or not `application/json`                                             |
+
+### Loading the plan from a script
+
+A script needs a token with the `billing` scope. It can replace the plan and do nothing else: it reads neither the plan nor your consumption, and cannot push readings. `read` and `push` tokens that you already have get no access to billing.
+
+1. **Create the token.** Once signed in to your instance, run this in the browser console and copy the `lw_...` token, which is shown only once:
+
+   ```js
+   await (
+     await fetch('/api/tokens', {
+       method: 'POST',
+       headers: { 'Content-Type': 'application/json' },
+       body: JSON.stringify({ name: 'Billing script', scope: 'billing' }),
+     })
+   ).json()
+   ```
+
+2. **Let the script through Cloudflare Access.** The Access application of your hostname stops a request that only has a Bearer token. If you already let the collector through, `api/ingest` has a **Bypass** policy and there is nothing to do. Otherwise add one for the path `api/ingest/billing` only: see "Letting Bearer clients through Access" in the [README](../README.md#letting-bearer-clients-through-access). The Worker still checks the token. To keep Access in front, give that path-limited application a **Service Auth** policy instead, and add the two `CF-Access-Client-*` headers of a service token to the request below.
+
+3. **Send the plan**, here from a file that holds the example above:
+
+   ```sh
+   curl --fail-with-body -X PUT 'https://linkwatt.example.com/api/ingest/billing' \
+     -H "Authorization: Bearer $LINKWATT_BILLING_TOKEN" \
+     -H 'Content-Type: application/json' \
+     --data-binary @plan.json
+   ```
+
+   Keep the token and the file out of any repository, and out of public logs.
+
+Revoke the token with `DELETE /api/tokens/<id>` when you no longer need it.
+
+### `GET /api/billing`
+
+No parameter. `{ "plan": null, "forecast": null }` without a plan. Otherwise `plan` is as above, and `forecast` holds the fields below. A **range** is `{ "low", "value", "high" }`.
+
+| Field                                  | Type           | Description                                                                                                                                                                                                                                     |
+| -------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `today`, `estimate`                    |                | As in `/api/forecast`                                                                                                                                                                                                                           |
+| `phase`                                | string         | `upcoming`, `active` or `ended`                                                                                                                                                                                                                 |
+| `lastDay`, `periodDays`, `elapsedDays` |                | Day before the true-up, length of the period, and days that can be judged                                                                                                                                                                       |
+| `toDate`                               | object         | `totalWh`, `buckets`, `cost` and `completeness`, as in `/api/summary`                                                                                                                                                                           |
+| `payments.list`                        | array          | The instalments, with `state`: `recorded`, `assumed`, `unpaid` or `scheduled`                                                                                                                                                                   |
+| `payments`                             | object         | `recordedEur`, `assumedEur`, `paidEur` (both), `unpaidEur`, `scheduledEur`, `scheduledCount`, `current` and `next` (null when none is left)                                                                                                     |
+| `usage`                                | object         | `source` (`manual`, `detected` or null) and `since`. `detected`: `date`, `beforeWh`, `afterWh`. `basis`: `seasonal`, `recent` or null. `basisDays`, `basisStart`, `basisEnd`, `recentDays`, and `trend`, the factor applied to last year's days |
+| `tariff`                               | object         | `from`: first tariff. `last`: the one that prices the last day. `changes`: dated changes still to come                                                                                                                                          |
+| `missing`                              | string or null | Why there is no projected cost: `history`, `tariff` or `price`                                                                                                                                                                                  |
+| `projection`                           | object or null | The full period: ranges `wh` and `eur`, `toDateWh` (gaps estimated), `energyEur`, `subscriptionEur`, `buckets`, `filledDays`, `futureDays`, `splitEstimated`. Amounts are null when `missing` is set                                            |
+| `balance`                              | range or null  | Projected cost minus every payment. Positive: to pay. Negative: a refund                                                                                                                                                                        |
+| `level`                                | range or null  | Amount of each remaining instalment that would bring the balance to 0. Null when none remains                                                                                                                                                   |
+| `warning`                              | object         | `multiple`, `limitEur` and `exceeded`                                                                                                                                                                                                           |
+| `supplier`                             | object         | `estimatedWh`, and `proratedWh` for the elapsed days                                                                                                                                                                                            |
+| `next`                                 | object or null | The following year: `start`, `endExclusive`, ranges `eur` and `instalmentEur`, and `instalments`                                                                                                                                                |
+| `series`                               | array          | Running totals at the end of a `date`, about weekly: `actualEur`, and the range `projectedEur` from the last elapsed day on                                                                                                                     |
+
+It reads one row per day and never an interval, and calls no other service.

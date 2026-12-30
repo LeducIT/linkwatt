@@ -165,6 +165,7 @@ export function DateInput({
   min = '2000-01-01',
   max,
   readOnly,
+  optional,
 }: {
   label: string
   defaultValue?: string
@@ -174,6 +175,7 @@ export function DateInput({
   min?: string
   max?: string
   readOnly?: boolean
+  optional?: boolean
 }) {
   const { en } = useLocale()
   const id = useId()
@@ -207,7 +209,7 @@ export function DateInput({
           inputMode="numeric"
           autoComplete="off"
           placeholder={en ? 'DD/MM/YYYY' : 'JJ/MM/AAAA'}
-          required
+          required={!optional}
           readOnly={readOnly}
           value={text}
           onChange={(e) => update(e.target.value)}

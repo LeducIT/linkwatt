@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Availability } from '../../domain/availability'
 import { addDays, parisToday } from '../../domain/dates'
 import { periodKinds, periodRange, type PeriodKind } from '../../domain/periods'
+import { Billing } from './Billing'
 import { CalendarButton, Icon, Language, useLocale, useMedia } from './common'
 import { api, clampStart, through, useData } from './data'
 import { Export } from './Export'
@@ -162,14 +163,18 @@ function Dashboard({ toggle }: { toggle: () => void }) {
         {settings ? (
           <Settings />
         ) : (
-          <Overview
-            kind={kind}
-            query={query}
-            found={found}
-            ready={found !== undefined || unknown === true}
-            moved={moved}
-            show={show}
-          />
+          <>
+            <Overview
+              kind={kind}
+              query={query}
+              found={found}
+              ready={found !== undefined || unknown === true}
+              moved={moved}
+              show={show}
+            />
+            {/* It has its own period, whichever one is shown above. */}
+            <Billing />
+          </>
         )}
       </main>
       {download && (

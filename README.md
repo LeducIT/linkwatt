@@ -59,8 +59,8 @@ View the default French page on desktop ([light](docs/screenshots/desktop-light.
 Linkwatt fails closed on every protected route when authentication is missing, invalid or misconfigured:
 
 - **Public routes**: `/` (or its [redirect to `/app`](docs/deploy.md#opening-the-dashboard-at-)), `/demo/*`, `/api/health`, `/api/demo/*`.
-- **Cloudflare Access** (`Cf-Access-Jwt-Assertion` header or `CF_Authorization` cookie): verified with Web Crypto (`RS256`) against `https://<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` (cached for 5 minutes, refreshed on an unknown `kid` at most every 30 seconds, abandoned after 5 seconds if the endpoint does not answer), validating signature, `aud`, `iss`, `exp` and `nbf`. Required for settings, sync, token management (`/api/tokens`) and write routes.
-- **API / MCP Bearer tokens** (`Authorization: Bearer lw_...`): SHA-256 hashed in D1 (`api_token`, never stored in plaintext) and verified in constant time. `read` tokens access read-only `/api/*` and `/mcp` routes; `push` tokens are scoped to `POST /api/ingest/*` and `GET /api/ingest/coverage`, which holds no measure.
+- **Cloudflare Access** (`Cf-Access-Jwt-Assertion` header or `CF_Authorization` cookie): verified with Web Crypto (`RS256`) against `https://<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` (cached for 5 minutes, refreshed on an unknown `kid` at most every 30 seconds, abandoned after 5 seconds if the endpoint does not answer), validating signature, `aud`, `iss`, `exp` and `nbf`. Required for settings, sync, token management (`/api/tokens`), [billing](#instalments-and-true-up) and write routes.
+- **API / MCP Bearer tokens** (`Authorization: Bearer lw_...`): SHA-256 hashed in D1 (`api_token`, never stored in plaintext) and verified in constant time. `read` tokens access read-only `/api/*` and `/mcp` routes, except billing; `push` tokens are scoped to `POST /api/ingest/*` and `GET /api/ingest/coverage`, which holds no measure; `billing` tokens can only replace the billing plan with `PUT /api/ingest/billing`, and read nothing.
 - **Local dev bypass**: setting `DEV_AUTH_BYPASS=1` in `.dev.vars` bypasses Cloudflare Access only on loopback requests (`localhost`, `127.0.0.1`, `::1`) and only when `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are unset.
 
 ## Data source
@@ -215,7 +215,7 @@ It looks for missing days over the last 14 days only, and does not fetch the his
 
 ## Aggregates API
 
-These routes are read-only and need Cloudflare Access or a `read` token. Energy is in Wh and amounts in EUR. An invalid or unknown parameter answers `400`. See the [full reference](docs/api.md), or connect an AI assistant to the [MCP server](docs/mcp.md).
+These routes are read-only and need Cloudflare Access or a `read` token. Energy is in Wh and amounts in EUR. An invalid or unknown parameter answers `400`. [Billing](docs/api.md#billing) has its own routes, behind Access only. See the [full reference](docs/api.md), or connect an AI assistant to the [MCP server](docs/mcp.md).
 
 | Route                                           | Returns                                                                                             |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -264,6 +264,34 @@ Enedis often has daily totals without a load curve, partial days or gaps. The da
 
 `GET /api/availability` gives the same information as JSON: see [docs/api.md](docs/api.md#get-apiavailability).
 
+## Instalments and true-up
+
+Many suppliers charge fixed monthly instalments during a billing period, then send a true-up bill or a refund based on the actual consumption. The dashboard compares both, for any supplier: enter the plan in `/app/settings`, or [load it from a script](docs/api.md#loading-the-plan-from-a-script).
+
+![Billing section with invented data](docs/screenshots/billing/billing-desktop.png)
+
+**The plan.** It holds the start of the period, the true-up date, the instalments, the supplier's estimate in kWh for the whole period, and optionally the supplier's name, a warning threshold and a usage start date. There is one plan at a time.
+
+- **The true-up date is not part of the period.** Its consumption belongs to the next one: a year that starts on 1 March ends with a true-up on 1 March, and its last day is the last of February. A period lasts at most 400 days.
+- Instalments fall within the period, before the true-up date, at most one per day. The settings page generates N monthly ones from a first date: a 31st becomes the last day of shorter months.
+- **An instalment without a paid flag counts as paid once its date has passed.** It is shown as assumed, apart from recorded payments. One marked as unpaid is left out of the amount paid, and out of the final balance once its date has passed. Today's instalment is still to come.
+
+**The figures.** The balance is the projected cost of the period, minus the payments to date and every instalment still scheduled before the true-up. A positive balance is to pay, a negative one is a refund. The instalment that would avoid a true-up spreads what is left over the remaining instalments. The likely one for next year spreads the projected cost of the following year over as many instalments. The supplier's estimate is spread evenly over the days, so that consumption to date is compared with the same number of days. A warning appears when the amount to pay exceeds 2 monthly instalments, or the threshold you choose, because some suppliers then adjust instalments during the year.
+
+**The estimate.** Everything projected is an estimate, with a range.
+
+| Question              | Answer                                                                                                                                                                                                                                                                                                                      |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Past days             | Their known energy at the tariff and subscription of their date, as everywhere else. `≥` marks a minimum                                                                                                                                                                                                                    |
+| Days to come          | With 15 known days in each of the last 12 months: the average of the same month, corrected by half of the gap between the last 8 weeks and the same ones a year earlier. Otherwise: the average of the last 28 days, 7 at least                                                                                             |
+| Prices to come        | Tariffs already dated in settings, then the latest one. Peak, off-peak and Tempo colours follow the days the estimate rests on                                                                                                                                                                                              |
+| Gaps and partial days | Filled in the projection only, from the same calendar month, and never below what was measured. A true zero stays zero                                                                                                                                                                                                      |
+| A change of usage     | The home is judged from the date you choose, else from the last lasting change: a level that at least doubles for 21 known days, or halves for 42, and still holds. Spikes, gaps, holidays and seasons that come back are ignored. Older days then no longer count for the days to come, so they cannot lower the new level |
+| Range                 | A rule of thumb, not a guarantee: 10 % around each estimated day with a full year, plus the correction above. From 10 % to 40 % with recent usage only, growing over the 6 months around today, because the other seasons are unknown                                                                                       |
+| Not enough data       | No figure, and what is missing: readings, a tariff, a price or a Tempo colour                                                                                                                                                                                                                                               |
+
+Billing data is private: it needs Cloudflare Access, no `read` token or MCP client sees it, and it is never logged. The public page does not use it.
+
 ## Database
 
 One instance holds one meter. No table has a meter key, so a second meter's data would silently replace the first meter's rows for the same dates. The sync and the push endpoint therefore refuse any meter other than the first one that provided data.
@@ -279,12 +307,13 @@ One instance holds one meter. No table has a meter key, so a second meter's data
 | `api_budget`                                | Outgoing calls per service and day                                      |
 | `conso_call`                                | Each Conso API call of the Worker or the collector, and how it ended    |
 | `conso_unavailable`                         | Ranges that Enedis explicitly refused                                   |
-| `api_token`                                 | Revocable SHA-256 hashed Bearer tokens (`read` and `push` scopes)       |
+| `billing_plan`, `billing_instalment`        | The supplier's billing plan, one at a time, and its instalments         |
+| `api_token`                                 | Revocable SHA-256 hashed Bearer tokens                                  |
 | `settings`                                  | Key and value pairs                                                     |
 
 `day` holds energy only, so a year reads about 365 rows and never `interval`. Prices and Tempo colours are applied when a view is read, and `cost_eur` stays empty: a corrected price or a late colour needs no rewrite. `ingest` marks the days whose intervals changed, then `refreshDays()` rolls up at most 10 of them. A change of off-peak hours also puts days out of date: until `refreshDays()` has caught up, their split is an estimate.
 
-Migrations `0002` and `0003` only add tables, `0004` only adds columns to `day`, `0005` only adds tables and columns to `sync_job`, and `0006` only adds tables and columns to `sync_job` and `sync_job_day`. An instance that ran version 1 keeps all its rows, and the version 1 Worker still runs on the new schema. The version 1 tables `daily`, `load_point` and `sync_state` are no longer used and will be dropped later. Their rows are not converted.
+Migrations `0002` and `0003` only add tables, `0004` only adds columns to `day`, `0005` only adds tables and columns to `sync_job`, `0006` only adds tables and columns to `sync_job` and `sync_job_day`, and `0007` only adds tables and a column to `api_token`. After a rollback to an earlier version, revoke any `billing` token: that version would read it as a `push` one. An instance that ran version 1 keeps all its rows, and the version 1 Worker still runs on the new schema. The version 1 tables `daily`, `load_point` and `sync_state` are no longer used and will be dropped later. Their rows are not converted.
 
 ## Deployment
 
