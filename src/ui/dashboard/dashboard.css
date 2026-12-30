@@ -15,6 +15,8 @@
   --accent: light-dark(#007552, #68e5b7);
   --green: light-dark(#008661, #25c597);
   --tint: light-dark(#e2f8ee, #183d32);
+  /* Hatching always means "no reading": a plain colour would look like a low value. */
+  --hatch: color-mix(in srgb, var(--muted) 42%, transparent);
   --shadow: 0 2px 3px #0e312706;
   /* Tariff bands: each keeps 3:1 against the card and stays apart from its peak colour. */
   --hp: light-dark(#00684c, #25c597);
@@ -511,6 +513,59 @@ dl > div,
   border-radius: 4px 4px 0 0;
   overflow: hidden;
 }
+.bar > div {
+  background: currentColor;
+}
+/* A total without its hourly detail: the same height, drawn as an outline. */
+.is-total .bar > div,
+.swatch.is-total {
+  background: color-mix(in srgb, currentColor 34%, var(--surface));
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+/* A minimum: the hatched slot goes on above the bar. */
+.slot.is-partial,
+.slot.is-missing,
+.slot.is-unpriced,
+.gap,
+.matrix .is-missing,
+.swatch.is-missing,
+.swatch.is-unpriced {
+  background: repeating-linear-gradient(135deg, var(--hatch) 0 1.5px, transparent 1.5px 6px);
+}
+.slot.is-partial .bar > div,
+.swatch.is-partial {
+  background: repeating-linear-gradient(0deg, currentColor 0 4px, var(--surface) 4px 6px);
+}
+.slot.is-unpriced,
+.swatch.is-unpriced {
+  --hatch: color-mix(in srgb, light-dark(#b16400, #ffc260) 60%, transparent);
+}
+.slot.current {
+  background-color: var(--tint);
+  box-shadow: 0 2px 0 var(--accent);
+}
+.bar.zero {
+  min-height: 3px;
+  color: var(--green);
+  background: currentColor;
+}
+.gap {
+  position: absolute;
+  inset-block: 0;
+}
+.swatch {
+  border-radius: 3px;
+  width: 14px;
+  height: 14px;
+  color: var(--green);
+  border: 1px solid var(--line);
+}
+.swatch.is-full {
+  background: currentColor;
+}
+.statuses {
+  margin-top: 8px;
+}
 .guide {
   width: 11px;
   height: 11px;
@@ -520,9 +575,14 @@ dl > div,
   border-radius: 50%;
   border: 2px solid var(--surface);
 }
+.guide.none {
+  background: var(--surface);
+  border-color: var(--muted);
+  box-shadow: none;
+}
 .tip {
   width: max-content;
-  max-width: 164px;
+  max-width: 184px;
   text-align: center;
   transform: translateX(-50%);
   white-space: pre-line;
@@ -710,11 +770,23 @@ summary {
 .matrix .chosen {
   outline: 2px solid var(--ink);
 }
+.matrix .is-incomplete {
+  box-shadow: inset 0 -3px 0 var(--muted);
+}
+.swatch.is-incomplete {
+  background: color-mix(in srgb, var(--green) 45%, var(--surface));
+  box-shadow: inset 0 -3px 0 var(--muted);
+}
 .scale {
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 14px;
   font-size: 0.83rem;
+}
+.scale b {
+  font-weight: inherit;
+  margin-right: 8px;
 }
 .scale span {
   width: 84px;
@@ -744,8 +816,22 @@ summary {
   justify-content: center;
   margin: 0 auto 15px;
 }
-.empty .primary {
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 20px;
   margin-top: 22px;
+}
+.actions .link {
+  margin: 0;
+}
+.notice h2 svg {
+  color: light-dark(#b16400, #ffc260);
+}
+.consumption > .link {
+  align-self: center;
+  margin-top: 6px;
 }
 dialog {
   max-width: min(430px, 94%);

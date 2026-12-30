@@ -26,7 +26,15 @@ export type EnergyAnomaly = {
 
 export type PowerWarning = PowerPeak & { level: 'near' | 'over' }
 
-export type Anomalies = DateRange & { energy: EnergyAnomaly[]; power: PowerWarning[] }
+export type Anomalies = DateRange & {
+  energy: EnergyAnomaly[]
+  power: PowerWarning[]
+  /**
+   * Days that could be judged: their energy and enough of the days before are known, or both
+   * their highest power and the subscribed one. Without them, no alert means nothing.
+   */
+  checkedDays: { energy: number; power: number }
+}
 
 /**
  * Compares a day with the days before it. Uses the median and its absolute deviation,
@@ -53,12 +61,14 @@ export function findAnomalies(range: DateRange, history: History): Anomalies {
     if (whole) known.set(date, wh!)
   }
 
+  const checkedDays = { energy: 0, power: 0 }
   const energy: EnergyAnomaly[] = []
   for (const date of eachDate(range.start, range.endExclusive)) {
     const wh = known.get(date)
     if (wh === undefined) continue
     const baseline = eachDate(addDays(date, -BASELINE_DAYS), date).flatMap((day) => known.get(day) ?? [])
     const result = scoreDay(wh, baseline)
+    if (result) checkedDays.energy++
     if (result && Math.abs(result.score) > SCORE_LIMIT) {
       energy.push({ date, wh, ...result, direction: result.score > 0 ? 'high' : 'low' })
     }
@@ -67,8 +77,10 @@ export function findAnomalies(range: DateRange, history: History): Anomalies {
   const power: PowerWarning[] = []
   for (const record of history.power.values()) {
     if (record.date < range.start || record.date >= range.endExclusive) continue
-    const warning = powerWarning(powerPeak(record, history.pricing))
+    const peak = powerPeak(record, history.pricing)
+    if (peak.ratio !== null) checkedDays.power++
+    const warning = powerWarning(peak)
     if (warning) power.push(warning)
   }
-  return { ...range, energy, power }
+  return { ...range, energy, power, checkedDays }
 }

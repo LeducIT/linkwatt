@@ -313,12 +313,13 @@ describe('GET /api/anomalies', () => {
           level: 'over',
         },
       ],
+      checkedDays: { energy: 20, power: 1 },
     })
   })
 })
 
 describe('access', () => {
-  const routes = ['/api/summary', '/api/forecast', '/api/anomalies']
+  const routes = ['/api/summary', '/api/forecast', '/api/anomalies', '/api/availability']
 
   it.each(routes)('%s requires Access or a read token', async (path) => {
     expect((await get(path, null)).status).toBe(401)

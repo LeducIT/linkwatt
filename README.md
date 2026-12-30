@@ -22,10 +22,11 @@ npm run format:check
 npm run typecheck
 npm test
 npm run build
+npm run build:site
 npm run test:e2e
 ```
 
-GitHub Actions runs these five commands on every pull request. The `npm test` tests run the Worker on workerd with a real local D1, through Miniflare. They never reach the network. `npm run test:e2e` checks the dashboard layout in headless Chromium against a mocked API; install the browser once with `npx playwright install chromium`.
+GitHub Actions runs these six commands on every pull request. The `npm test` tests run the Worker on workerd with a real local D1, through Miniflare. They never reach the network. `npm run test:e2e` checks the dashboard in headless Chromium, against a mocked API or the real Worker on an invented history; install the browser once with `npx playwright install chromium`.
 
 | Path                      | Content                                                                     |
 | ------------------------- | --------------------------------------------------------------------------- |
@@ -37,6 +38,7 @@ GitHub Actions runs these five commands on every pull request. The `npm test` te
 | `src/worker/consumption/` | Day rollup, and the read-only API                                           |
 | `scripts/`                | `npm run import`: history import. `collector.ts`: external daily collector  |
 | `src/ui/`                 | React app, built by Vite into `dist/client`                                 |
+| `wrangler.site.jsonc`     | Optional static-only Worker for the public page, built into `dist/site`     |
 | `migrations/`             | D1 schema                                                                   |
 
 ## Public site
@@ -45,13 +47,18 @@ Wrangler serves the Vite build at `/`. The page starts in French and follows the
 
 The page is public at the Worker. A hostname-wide Cloudflare Access application can still require sign-in before requests reach it. The Deploy button targets the repository’s default branch, which can differ from this development version.
 
+Two options separate the page from a private instance. Both are off by default:
+
+- **Host the page on its own.** `npm run deploy:site` publishes it as a second, static-only Worker (`linkwatt-site`) without database, secret, cron or dashboard. To deploy it from GitHub, set the repository variable `DEPLOY_PUBLIC_SITE=true`. See [docs/deploy.md](docs/deploy.md#hosting-the-public-site-separately).
+- **Open the dashboard at `/`.** Set the Worker secret `ROOT_REDIRECT_TO_APP` to `1` and your instance redirects `/` to `/app`. See [docs/deploy.md](docs/deploy.md#opening-the-dashboard-at-).
+
 View the default French page on desktop ([light](docs/screenshots/desktop-light.png), [dark](docs/screenshots/desktop-dark.png)) or mobile ([light](docs/screenshots/mobile-light.png), [dark](docs/screenshots/mobile-dark.png)).
 
 ## Authentication
 
 Linkwatt fails closed on every protected route when authentication is missing, invalid or misconfigured:
 
-- **Public routes**: `/`, `/demo/*`, `/api/health`, `/api/demo/*`.
+- **Public routes**: `/` (or its [redirect to `/app`](docs/deploy.md#opening-the-dashboard-at-)), `/demo/*`, `/api/health`, `/api/demo/*`.
 - **Cloudflare Access** (`Cf-Access-Jwt-Assertion` header or `CF_Authorization` cookie): verified with Web Crypto (`RS256`) against `https://<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` (cached for 5 minutes, refreshed on an unknown `kid` at most every 30 seconds, abandoned after 5 seconds if the endpoint does not answer), validating signature, `aud`, `iss`, `exp` and `nbf`. Required for settings, sync, token management (`/api/tokens`) and write routes.
 - **API / MCP Bearer tokens** (`Authorization: Bearer lw_...`): SHA-256 hashed in D1 (`api_token`, never stored in plaintext) and verified in constant time. `read` tokens access read-only `/api/*` and `/mcp` routes; `push` tokens are scoped to `POST /api/ingest/*` and `GET /api/ingest/coverage`, which holds no measure.
 - **Local dev bypass**: setting `DEV_AUTH_BYPASS=1` in `.dev.vars` bypasses Cloudflare Access only on loopback requests (`localhost`, `127.0.0.1`, `::1`) and only when `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are unset.
@@ -160,7 +167,7 @@ The workflow [`collect.yml`](.github/workflows/collect.yml) runs every day at 10
 ### What happens next
 
 - **Missed days are caught up.** After a failed run, a GitHub outage or a long pause, the next runs ask the instance which days are missing and fetch them, however old they are. You have nothing to repair.
-- **The history fills up little by little**, from the newest day to the oldest: about 36 months of daily totals and highest power, and 24 months of load curve. The first two take about 3 weeks, the load curve about 4 months. To get the load curve at once, [import it with Conso Downloader](docs/sync.md#load-curve-use-conso-downloader).
+- **The history fills up little by little**, from the newest day to the oldest: first about 36 months of daily totals, then as much of the highest power, then 24 months of load curve. The first two take about 3 weeks, the load curve up to 4 months. To get the load curve at once, [import it with Conso Downloader](docs/sync.md#load-curve-use-conso-downloader).
 - **At most 3 calls to Conso API are made per day**, as it asks. The instance counts them for the Worker and the collector together, so running the workflow again cannot exceed the limit. Only `npm run import -- fetch` [counts apart](docs/sync.md#daily-totals-and-highest-power-download-over-a-few-days).
 - **The logs say nothing about you.** Those of a public repository can be read by anyone. The collector only prints fixed messages such as `sync ok` or `upstream refused (4xx)`: never a date, a measure, a meter number, an address, a token or the text of an error. It writes no file, artifact or cache. The times and results of the runs are still visible.
 - **A failed run is reported by GitHub**, by email or on the site, according to your notification settings.
@@ -244,6 +251,19 @@ Use `/app/settings` to add or correct a dated tariff, set weather coordinates an
 
 The dashboard exports CSV for inclusive Paris dates. `GET /api/readings?kind=days&from=YYYY-MM-DD&to=YYYY-MM-DD` returns up to 366 days with Wh, completeness and mean temperature. Use `kind=intervals` for up to seven days of UTC starts, minutes and Wh. The browser joins longer ranges and keeps repeated autumn hours distinct in CSV. The heatmap adds their energy in one cell. The year view reads daily data only.
 
+### Incomplete data
+
+Enedis often has daily totals without a load curve, partial days or gaps. The dashboard shows what is known and says what is not:
+
+- One notice per page gives the days that are known, the date from which hourly detail exists and, when the collector knows it, why days are missing. It only announces more history while something is fetching it.
+- Bars tell apart days with their detail, days with only a total, partial days and missing days. Hatching means no reading, never a low value.
+- A day without a load curve shows the daily totals of its week. No total is ever split into hours, days or weeks.
+- `≥` marks a minimum: some days or hours are missing. **Estimation** marks a cost or a peak and off-peak split computed from a daily total, assuming an even use through the day. A figure can be both.
+- Uneven periods are compared on the days that are complete in both, or not at all.
+- Navigation goes from the first to the last stored day, all datasets included.
+
+`GET /api/availability` gives the same information as JSON: see [docs/api.md](docs/api.md#get-apiavailability).
+
 ## Database
 
 One instance holds one meter. No table has a meter key, so a second meter's data would silently replace the first meter's rows for the same dates. The sync and the push endpoint therefore refuse any meter other than the first one that provided data.
@@ -280,7 +300,7 @@ To deploy your own instance on every push to `main` (pushes made in quick succes
 - `CLOUDFLARE_ACCOUNT_ID`: your Cloudflare account id.
 - `D1_DATABASE_ID`: the id of your D1 database named `linkwatt`.
 
-The workflow applies the D1 migrations and deploys the Worker. It does not set Worker secrets and keeps the existing ones, as well as a custom domain attached in the Cloudflare dashboard. See [docs/deploy.md](docs/deploy.md).
+The workflow applies the D1 migrations and deploys the Worker, then the [public site](#public-site) if you opted in. It does not set Worker secrets and keeps the existing ones, as well as a custom domain attached in the Cloudflare dashboard. See [docs/deploy.md](docs/deploy.md).
 
 ### Letting Bearer clients through Access
 

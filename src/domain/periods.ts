@@ -90,12 +90,25 @@ export type Completeness = {
   complete: boolean
   /** Some days only have a daily total: their peak and off-peak split is an estimate. */
   splitEstimated: boolean
+  splitEstimatedDays: number
   elapsedDays: number
   measuredDays: number
   estimatedDays: number
   /** Days whose energy is a lower bound. */
   partialDays: number
   missingDays: number
+  /** Days whose load curve covers all of the day, then only a part of it. */
+  detailedDays: number
+  partlyDetailedDays: number
+  /** Days whose energy is entirely known, without any load curve. */
+  dailyOnlyDays: number
+  /** Days whose load curve has not been summed up yet. */
+  staleDays: number
+  /** Days without a tariff, whether or not their energy is known. */
+  noTariffDays: number
+  /** Days with a tariff whose Tempo colour, or one of the prices, is missing. */
+  noColorDays: number
+  noPriceDays: number
 }
 
 export type CostTotals = {
@@ -119,9 +132,17 @@ export type Totals = DateRange & {
   completeness: Completeness
 }
 
+/** All the energy of the day is known, whether or not its curve is. */
+const isWhole = ({ status }: DayCost) => status === 'measured' || status === 'estimated'
+
 /** Adds up days. `inProgress` tells that more days will come. */
 export function sumDays(range: DateRange, days: DayCost[], inProgress: boolean): Totals {
   const counts = { measured: 0, estimated: 0, partial: 0, missing: 0 }
+  const detail = { whole: 0, partial: 0, none: 0, stale: 0 }
+  const unpriced = { color: 0, price: 0 }
+  let dailyOnlyDays = 0
+  let splitEstimatedDays = 0
+  let noTariffDays = 0
   const buckets: BucketTotals = {}
   let totalWh = 0
   let wholeWh = 0
@@ -132,8 +153,15 @@ export function sumDays(range: DateRange, days: DayCost[], inProgress: boolean):
 
   for (const day of days) {
     counts[day.status]++
+    detail[day.detail]++
+    if (day.splitEstimated) splitEstimatedDays++
+    if (day.unpriced) unpriced[day.unpriced]++
+    if (day.subscriptionEur === null) noTariffDays++
     totalWh += day.wh ?? 0
-    if (day.status === 'measured' || day.status === 'estimated') wholeWh += day.wh ?? 0
+    if (isWhole(day)) {
+      wholeWh += day.wh ?? 0
+      if (day.detail === 'none') dailyOnlyDays++
+    }
     unpricedWh += day.unpricedWh
     if (day.energyEur !== null) priced = true
     for (const bucket in day.buckets) {
@@ -169,12 +197,20 @@ export function sumDays(range: DateRange, days: DayCost[], inProgress: boolean):
     },
     completeness: {
       complete: !inProgress && known && !lowerBound && energyEur !== null && subscriptionEur !== null,
-      splitEstimated: counts.estimated > 0,
+      splitEstimated: splitEstimatedDays > 0,
+      splitEstimatedDays,
       elapsedDays: days.length,
       measuredDays: counts.measured,
       estimatedDays: counts.estimated,
       partialDays: counts.partial,
       missingDays: counts.missing,
+      detailedDays: detail.whole,
+      partlyDetailedDays: detail.partial,
+      dailyOnlyDays,
+      staleDays: detail.stale,
+      noTariffDays,
+      noColorDays: unpriced.color,
+      noPriceDays: unpriced.price,
     },
   }
 }
@@ -194,29 +230,45 @@ export function powerPeak(record: PowerRecord, pricing: Pricing): PowerPeak {
   }
 }
 
-function maxPower(days: DayCost[], history: History): PowerPeak | null {
+function maxPower(days: DayCost[], history: History): Pick<Aggregate, 'maxPower' | 'maxPowerDays'> {
   let peak: PowerRecord | undefined
+  let maxPowerDays = 0
   for (const { date } of days) {
     const record = history.power.get(date)
-    if (record && (!peak || record.va > peak.va)) peak = record
+    if (!record) continue
+    maxPowerDays++
+    if (!peak || record.va > peak.va) peak = record
   }
-  return peak ? powerPeak(peak, history.pricing) : null
+  return { maxPower: peak ? powerPeak(peak, history.pricing) : null, maxPowerDays }
 }
 
-function baseload(days: DayCost[], history: History): number | null {
+function baseload(days: DayCost[], history: History): Pick<Aggregate, 'baseloadW' | 'baseloadNights'> {
   const watts: number[] = []
   for (const { date } of days) {
     const record = history.days.get(date)
     if (record && !record.stale && record.baseloadW !== null) watts.push(record.baseloadW)
   }
-  return median(watts)
+  return { baseloadW: median(watts), baseloadNights: watts.length }
 }
 
 export type Aggregate = Totals & {
   label: string
   /** Median of the nights. */
   baseloadW: number | null
+  /** Nights with enough detailed readings to count. */
+  baseloadNights: number
   maxPower: PowerPeak | null
+  /** Days with a highest power. */
+  maxPowerDays: number
+}
+
+/** Daily averages of two periods over the same days of each, so that missing ones do not weigh. */
+export type LikeForLike = {
+  days: number
+  current: number
+  previous: number
+  /** Some of these costs rest on an estimated split. Always false for energy. */
+  estimated: boolean
 }
 
 export type Comparison = {
@@ -227,6 +279,11 @@ export type Comparison = {
   deltaEur: number | null
   /** Change in average daily energy, which stays fair when lengths differ or days are missing. */
   dailyRatio: number | null
+  /**
+   * Stands in for a null `deltaWh` or `deltaEur`. Null when the difference exists, or when too
+   * few days are complete in both periods.
+   */
+  likeForLike: { energy: LikeForLike | null; cost: LikeForLike | null }
 }
 
 export type PeriodSummary = Aggregate & {
@@ -237,7 +294,62 @@ export type PeriodSummary = Aggregate & {
   series: Aggregate[]
 }
 
-export function compare(current: Totals, previous: Totals): Comparison {
+/** Fewest days that can stand for a period. */
+const MIN_MATCHED_DAYS: Record<PeriodKind, number> = { day: 1, week: 3, month: 7, year: 28 }
+
+/**
+ * Pairs each day with the one at the same place in the previous period: same weekday of a week,
+ * same day of a month, same date of a year. Only pairs that are known on both sides count, so a
+ * winter is never compared with a summer because of a gap.
+ */
+function matchDays(
+  kind: PeriodKind,
+  current: DayCost[],
+  previous: DayCost[],
+  value: (day: DayCost) => number | null,
+): (Omit<LikeForLike, 'estimated'> & { splitEstimated: boolean }) | null {
+  const key = (day: DayCost, index: number) => (kind === 'year' ? day.date.slice(5) : index)
+  const before = new Map(previous.map((day, index) => [key(day, index), day]))
+  let days = 0
+  let sum = 0
+  let previousSum = 0
+  let splitEstimated = false
+  current.forEach((day, index) => {
+    const other = before.get(key(day, index))
+    if (!other || !isWhole(day) || !isWhole(other)) return
+    const [a, b] = [value(day), value(other)]
+    if (a === null || b === null) return
+    days++
+    sum += a
+    previousSum += b
+    splitEstimated ||= day.splitEstimated || other.splitEstimated
+  })
+  if (days < MIN_MATCHED_DAYS[kind]) return null
+  return { days, current: sum / days, previous: previousSum / days, splitEstimated }
+}
+
+const dayEur = ({ energyEur, subscriptionEur }: DayCost) =>
+  energyEur === null || subscriptionEur === null ? null : energyEur + subscriptionEur
+
+function likeForLike(
+  kind: PeriodKind,
+  current: DayCost[],
+  previous: DayCost[],
+  { deltaWh, deltaEur }: Omit<Comparison, 'likeForLike'>,
+): Comparison['likeForLike'] {
+  const match = (value: (day: DayCost) => number | null, priced: boolean): LikeForLike | null => {
+    const found = matchDays(kind, current, previous, value)
+    if (!found) return null
+    const { splitEstimated, ...averages } = found
+    return { ...averages, estimated: priced && splitEstimated }
+  }
+  return {
+    energy: deltaWh === null ? match((day) => day.wh, false) : null,
+    cost: deltaEur === null ? match(dayEur, true) : null,
+  }
+}
+
+export function compare(current: Totals, previous: Totals): Omit<Comparison, 'likeForLike'> {
   const comparable =
     current.completeness.elapsedDays > 0 &&
     previous.completeness.elapsedDays > 0 &&
@@ -282,8 +394,8 @@ export function summarize(
   const aggregate = (unit: PeriodKind, whole: DateRange, days: DayCost[], open: boolean): Aggregate => ({
     label: periodLabel(unit, whole.start),
     ...sumDays(whole, days, open),
-    baseloadW: baseload(days, history),
-    maxPower: maxPower(days, history),
+    ...baseload(days, history),
+    ...maxPower(days, history),
   })
 
   const days = costDays(elapsed, history)
@@ -304,11 +416,13 @@ export function summarize(
   })
 
   const previous = previousRange(kind, range, elapsed)
+  const previousDays = costDays(previous, history)
+  const comparison = compare(total, sumDays(previous, previousDays, false))
   return {
     period: kind,
     inProgress,
     ...total,
-    comparison: compare(total, sumDays(previous, costDays(previous, history), false)),
+    comparison: { ...comparison, likeForLike: likeForLike(kind, days, previousDays, comparison) },
     series,
   }
 }

@@ -168,13 +168,16 @@ async function collect(config: Config, io: Network, log: Log, mask: boolean, wri
   if (budget.remaining === 0) return log('budgetUsed')
   if (next.length === 0) return log('nothing')
 
-  const exhausted = new Set<string>()
+  /** First day of the range that was refused as too old, per dataset. */
+  const tooOld = new Map<string, string>()
   for (const call of next) {
-    // The other ranges of the run are older than the one that was refused as too old.
-    if (exhausted.has(call.dataset)) continue
+    // What is older than a refused range would be refused too. Newer days are still asked for.
+    if (call.end <= (tooOld.get(call.dataset) ?? '')) continue
     const after = await collectOne(call, config, instance, io.fetcher, log)
     if (after === 'stop') return
-    if (after === 'out_of_history') exhausted.add(call.dataset)
+    if (after === 'out_of_history' && call.start > (tooOld.get(call.dataset) ?? '')) {
+      tooOld.set(call.dataset, call.start)
+    }
   }
   log('ok')
 }
@@ -238,7 +241,16 @@ async function collectOne(
   } catch {
     await finish('error', 200, ['upstreamInvalid'])
   }
-  const filled = chunks.filter((chunk) => chunk[dataset]?.grandeur.some((entry) => entry.points.length))
+  const filled = chunks.filter((chunk) =>
+    chunk[dataset]?.grandeur.some((entry) =>
+      entry.points.some(({ d, v }) => Boolean(d) && v != null && v !== '' && Number.isFinite(Number(v))),
+    ),
+  )
+  // An answer without a single value says the same as a refusal for lack of data.
+  if (filled.length === 0) {
+    await finish('no_data', 200)
+    return 'next'
+  }
   for (const chunk of filled) {
     const pushed = await instance.patiently('/api/ingest/push', chunk)
     if (pushed?.status !== 200) await finish('push_failed', 200, ...explain('pushFailed', pushed))
