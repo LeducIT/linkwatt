@@ -16,20 +16,99 @@ permissions:
   pull-requests: read
   contents: read
 
-concurrency:
-  group: visual-ok-main-${{ github.event.pull_request.number || inputs.pr_number || 'all' }}
-  cancel-in-progress: false
-
 jobs:
-  evaluate:
-    name: Evaluate visual-ok gate
+  discover:
+    name: Resolve PRs to evaluate
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      pr_numbers: ${{ steps.resolve.outputs.pr_numbers }}
+      has_prs: ${{ steps.resolve.outputs.has_prs }}
+    steps:
+      - name: Resolve PR numbers
+        id: resolve
+        uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
+        with:
+          script: |
+            const { owner, repo } = context.repo
+            let prNumbers = []
+
+            if (context.eventName === 'pull_request_target') {
+              const pullNumber = context.payload.pull_request?.number
+              if (!Number.isInteger(pullNumber) || pullNumber <= 0) {
+                core.setFailed('Missing pull_request.number in pull_request_target payload')
+                return
+              }
+              prNumbers = [pullNumber]
+            } else if (context.eventName === 'workflow_dispatch') {
+              const prInput = (process.env.PR_NUMBER || '').trim()
+              if (!prInput || prInput.toLowerCase() === 'all') {
+                const prs = await github.paginate(github.rest.pulls.list, {
+                  owner,
+                  repo,
+                  state: 'open',
+                  base: 'main',
+                  per_page: 100,
+                })
+                prNumbers = [
+                  ...new Set(
+                    prs
+                      .map((pr) => pr.number)
+                      .filter((n) => Number.isInteger(n) && n > 0),
+                  ),
+                ]
+              } else {
+                if (!/^\d+$/.test(prInput)) {
+                  core.setFailed(`Invalid pr_number input: ${prInput}`)
+                  return
+                }
+                const pullNumber = Number.parseInt(prInput, 10)
+                if (pullNumber <= 0) {
+                  core.setFailed(`Invalid pr_number input: ${prInput}`)
+                  return
+                }
+                prNumbers = [pullNumber]
+              }
+            } else {
+              core.setFailed(`Unsupported event: ${context.eventName}`)
+              return
+            }
+
+            if (prNumbers.length === 0) {
+              core.info('No open PRs targeting main to evaluate.')
+            } else {
+              core.info(`Resolved PRs to evaluate: ${prNumbers.join(', ')}`)
+            }
+
+            core.setOutput('pr_numbers', JSON.stringify(prNumbers))
+            core.setOutput('has_prs', prNumbers.length > 0 ? 'true' : 'false')
+
+  evaluate:
+    name: Evaluate visual-ok gate
+    needs: discover
+    if: needs.discover.outputs.has_prs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+      pull-requests: read
+      contents: read
+    concurrency:
+      group: visual-ok-main-${{ matrix.pr_number }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        pr_number: ${{ fromJSON(needs.discover.outputs.pr_numbers) }}
     steps:
       - name: Evaluate visual-ok label
         uses: actions/github-script@v7
         env:
-          PR_NUMBER: ${{ inputs.pr_number }}
+          PR_NUMBER: ${{ matrix.pr_number }}
         with:
           script: |
             const { owner, repo } = context.repo
@@ -47,68 +126,35 @@ jobs:
               })
             }
 
-            let prs = []
-            if (context.eventName === 'pull_request_target') {
-              const pullNumber = context.payload.pull_request?.number
-              if (!pullNumber) {
-                core.setFailed('Missing pull_request.number in pull_request_target payload')
-                return
-              }
-              const { data: pr } = await github.rest.pulls.get({
-                owner,
-                repo,
-                pull_number: pullNumber,
-              })
-              prs = [pr]
-            } else if (context.eventName === 'workflow_dispatch') {
-              const prInput = (process.env.PR_NUMBER || '').trim()
-              if (!prInput || prInput.toLowerCase() === 'all') {
-                prs = await github.paginate(github.rest.pulls.list, {
-                  owner,
-                  repo,
-                  state: 'open',
-                  base: 'main',
-                  per_page: 100,
-                })
-              } else {
-                if (!/^\d+$/.test(prInput)) {
-                  core.setFailed(`Invalid pr_number input: ${prInput}`)
-                  return
-                }
-                const pullNumber = Number.parseInt(prInput, 10)
-                if (pullNumber <= 0) {
-                  core.setFailed(`Invalid pr_number input: ${prInput}`)
-                  return
-                }
-                const { data: pr } = await github.rest.pulls.get({
-                  owner,
-                  repo,
-                  pull_number: pullNumber,
-                })
-                prs = [pr]
-              }
-            } else {
-              core.setFailed(`Unsupported event: ${context.eventName}`)
+            const prInput = (process.env.PR_NUMBER || '').trim()
+            if (!/^\d+$/.test(prInput)) {
+              core.setFailed(`Invalid PR_NUMBER: ${prInput}`)
+              return
+            }
+            const pullNumber = Number.parseInt(prInput, 10)
+            if (pullNumber <= 0) {
+              core.setFailed(`Invalid PR_NUMBER: ${prInput}`)
               return
             }
 
-            if (prs.length === 0) {
-              core.info('No open PRs targeting main to evaluate.')
+            const { data: pr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: pullNumber,
+            })
+
+            if (pr.base?.ref !== 'main') {
+              core.info(`Skipping PR #${pr.number}: base branch is '${pr.base?.ref}', not 'main'`)
               return
             }
 
-            for (const pr of prs) {
-              if (pr.base?.ref !== 'main') {
-                core.info(`Skipping PR #${pr.number}: base branch is '${pr.base?.ref}', not 'main'`)
-                continue
-              }
+            const headSha = pr.head?.sha
+            if (!headSha) {
+              core.warning(`Skipping PR #${pr.number}: missing head SHA`)
+              return
+            }
 
-              const headSha = pr.head?.sha
-              if (!headSha) {
-                core.warning(`Skipping PR #${pr.number}: missing head SHA`)
-                continue
-              }
-
+            try {
               const hasLabel = (pr.labels || []).some(
                 (label) => (label?.name || '').toLowerCase() === 'visual-ok',
               )
@@ -117,7 +163,7 @@ jobs:
                 const description = "PRs to main require Victor's visual-ok label"
                 await setStatus(headSha, 'pending', description)
                 core.info(`PR #${pr.number} (${headSha.slice(0, 7)}): pending - ${description}`)
-                continue
+                return
               }
 
               const headOwner = pr.head?.repo?.owner?.login
@@ -126,20 +172,16 @@ jobs:
 
               let pushedAt = Number.NaN
               if (headOwner && headRepo && headRef) {
-                try {
-                  const encodedRef = encodeURIComponent(`refs/heads/${headRef}`)
-                  const { data: rows } = await github.request(
-                    `GET /repos/{owner}/{repo}/activity?ref=${encodedRef}&per_page=1`,
-                    {
-                      owner: headOwner,
-                      repo: headRepo,
-                    },
-                  )
-                  if (Array.isArray(rows) && rows.length > 0 && rows[0]?.after === headSha) {
-                    pushedAt = Date.parse(rows[0].timestamp)
-                  }
-                } catch (error) {
-                  core.warning(`Activity lookup failed for PR #${pr.number}: ${error.message}`)
+                const encodedRef = encodeURIComponent(`refs/heads/${headRef}`)
+                const { data: rows } = await github.request(
+                  `GET /repos/{owner}/{repo}/activity?ref=${encodedRef}&per_page=1`,
+                  {
+                    owner: headOwner,
+                    repo: headRepo,
+                  },
+                )
+                if (Array.isArray(rows) && rows.length > 0 && rows[0]?.after === headSha) {
+                  pushedAt = Date.parse(rows[0].timestamp)
                 }
               }
 
@@ -148,7 +190,7 @@ jobs:
                   'visual-ok could not be verified for current head; re-apply label'
                 await setStatus(headSha, 'pending', description)
                 core.info(`PR #${pr.number} (${headSha.slice(0, 7)}): pending - ${description}`)
-                continue
+                return
               }
 
               const events = await github.paginate(github.rest.issues.listEvents, {
@@ -158,20 +200,42 @@ jobs:
                 per_page: 100,
               })
 
-              let labeledAt = Number.NaN
+              let latestEvent = null
+              let latestTs = Number.NaN
+              let latestId = null
               for (const event of events) {
                 if (
-                  event.event === 'labeled' &&
+                  (event.event === 'labeled' || event.event === 'unlabeled') &&
                   (event.label?.name || '').toLowerCase() === 'visual-ok'
                 ) {
                   const ts = Date.parse(event.created_at)
-                  if (Number.isFinite(ts) && (!Number.isFinite(labeledAt) || ts > labeledAt)) {
-                    labeledAt = ts
+                  if (!Number.isFinite(ts)) {
+                    continue
+                  }
+                  const eventId =
+                    typeof event.id === 'number' && Number.isFinite(event.id) ? event.id : null
+                  const isLater =
+                    !Number.isFinite(latestTs) ||
+                    ts > latestTs ||
+                    (ts === latestTs &&
+                      (eventId !== null && latestId !== null ? eventId >= latestId : true))
+                  if (isLater) {
+                    latestTs = ts
+                    latestId = eventId
+                    latestEvent = event.event
                   }
                 }
               }
 
-              if (Number.isFinite(labeledAt) && labeledAt > pushedAt) {
+              if (latestEvent === 'unlabeled') {
+                const description = "PRs to main require Victor's visual-ok label"
+                await setStatus(headSha, 'pending', description)
+                core.info(`PR #${pr.number} (${headSha.slice(0, 7)}): pending - ${description}`)
+              } else if (
+                latestEvent === 'labeled' &&
+                Number.isFinite(latestTs) &&
+                latestTs > pushedAt
+              ) {
                 const description = 'visual-ok verified for current head'
                 await setStatus(headSha, 'success', description)
                 core.info(`PR #${pr.number} (${headSha.slice(0, 7)}): success - ${description}`)
@@ -179,5 +243,21 @@ jobs:
                 const description = 'visual-ok predates latest push; remove and re-apply label'
                 await setStatus(headSha, 'pending', description)
                 core.info(`PR #${pr.number} (${headSha.slice(0, 7)}): pending - ${description}`)
+              }
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error)
+              core.error(`Evaluation failed for PR #${pr.number}: ${message}`)
+              const description =
+                'visual-ok verification failed temporarily; retry or re-apply label'
+              try {
+                await setStatus(headSha, 'pending', description)
+                core.info(`PR #${pr.number} (${headSha.slice(0, 7)}): pending - ${description}`)
+              } catch (statusError) {
+                const statusMessage =
+                  statusError instanceof Error ? statusError.message : String(statusError)
+                core.error(
+                  `Failed to post fallback pending status for PR #${pr.number}: ${statusMessage}`,
+                )
+                core.setFailed(`PR #${pr.number} evaluation failed: ${message}`)
               }
             }
