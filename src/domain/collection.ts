@@ -77,7 +77,7 @@ export type DatasetDays = {
   marks: Uint8Array
 }
 
-/** When each kind of call was last made, as ISO instants. Absent: never. */
+/** When each kind of call was last made: ISO instants for recent/history, Paris date for retry. */
 export type LastCalls = {
   recent: Partial<Record<MeterDataset, string>>
   history: Partial<Record<MeterDataset, string>>
@@ -140,7 +140,7 @@ export function planCalls(
   })
 
   const history: LastCalls['history'] = { ...last.history }
-  let retryTurn = last.retry === null || last.retry.slice(0, 10) <= addDays(today, -RETRY_EVERY_DAYS)
+  let retryTurn = last.retry === null || last.retry <= addDays(today, -RETRY_EVERY_DAYS)
   let taken = 0
   const pick = (lane: Lane, state: Mark, since: (days: DatasetDays) => number): PlannedCall | null => {
     const found = datasets

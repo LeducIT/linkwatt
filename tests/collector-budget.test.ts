@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { addDays } from '../src/domain/dates'
+import { addDays, eachDate } from '../src/domain/dates'
 import { METER_HEADER } from '../src/domain/meter'
 import worker from '../src/worker'
 import { ingest } from '../src/worker/ingest'
@@ -18,9 +18,13 @@ import {
   fingerprint,
   logs,
   at,
+  rows,
   used,
   network,
   run,
+  store,
+  storeAll,
+  coverage,
   page,
 } from './collector-env'
 
@@ -222,6 +226,66 @@ describe('refusals', () => {
     const next = network()
     await run(next.fetcher)
     expect(next.calls.map(({ dataset }) => dataset)).toEqual(['load_curve', 'max_power', 'daily'])
+  })
+
+  it('does not stall or demote a gap older than 30 days after a 502', async () => {
+    await saveSyncSettings(db, { datasets: ['daily'] })
+    const gap = eachDate('2026-03-01', '2026-03-06')
+    await store('daily', '2025-08-01', TODAY, gap)
+    const failing = network({ conso: () => new Response('<html>Bad gateway</html>', { status: 502 }) })
+    expect(await run(failing.fetcher)).toBe(1)
+    expect(failing.calls).toEqual([{ dataset: 'daily', start: '2026-03-01', end: '2026-03-06' }])
+    // Same Paris day: the gap stays waiting and is not re-asked.
+    const sameDay = await coverage()
+    expect(sameDay.of('daily').waitingDays).toBe(gap.length)
+    expect(sameDay.next.some((call) => call.lane === 'gap')).toBe(false)
+
+    // Next Paris day: immediately returns to the gap lane ahead of backfill, without a 7-day wait.
+    vi.setSystemTime(at(addDays(TODAY, 1)))
+    await store('daily', TODAY, addDays(TODAY, 1))
+    const nextDay = await coverage()
+    expect(nextDay.next[0]).toEqual({
+      dataset: 'daily',
+      lane: 'gap',
+      start: '2026-03-01',
+      end: '2026-03-06',
+    })
+    const next = network()
+    expect(await run(next.fetcher)).toBe(0)
+    expect(next.calls[0]).toEqual({ dataset: 'daily', start: '2026-03-01', end: '2026-03-06' })
+  })
+
+  it('does not burn daily retry attempts across repeated 401 responses', async () => {
+    await saveSyncSettings(db, { datasets: ['daily'] })
+    const yesterday = addDays(TODAY, -1)
+    await storeAll({ daily: [yesterday] })
+    const unauthorized = network({
+      conso: () => Response.json({ message: 'Token' }, { status: 401 }),
+    })
+    for (let day = 0; day < 5; day++) {
+      vi.setSystemTime(at(addDays(TODAY, day)))
+      if (day > 0) await store('daily', addDays(TODAY, day - 1), addDays(TODAY, day))
+      expect(await run(unauthorized.fetcher)).toBe(1)
+    }
+    expect(unauthorized.calls).toHaveLength(5)
+    expect(
+      await rows<{ collector_attempts: number }>(
+        `SELECT collector_attempts FROM sync_job_day WHERE dataset = 'daily' AND date = '${yesterday}'`,
+      ),
+    ).toEqual([{ collector_attempts: 0 }])
+
+    // Once the token is fixed, the day is tried immediately; if Enedis is still empty, it retries tomorrow.
+    vi.setSystemTime(at(addDays(TODAY, 5)))
+    await store('daily', addDays(TODAY, 4), addDays(TODAY, 5))
+    const empty = network({ conso: () => Response.json({ grandeur: [] }) })
+    expect(await run(empty.fetcher)).toBe(0)
+    expect(empty.calls).toEqual([{ dataset: 'daily', start: yesterday, end: addDays(yesterday, 1) }])
+
+    vi.setSystemTime(at(addDays(TODAY, 6)))
+    await store('daily', addDays(TODAY, 5), addDays(TODAY, 6))
+    const ok = network()
+    expect(await run(ok.fetcher)).toBe(0)
+    expect(ok.calls).toEqual([{ dataset: 'daily', start: yesterday, end: addDays(yesterday, 1) }])
   })
 
   it('needs the owner to start despite a ban of the Worker, which stays banned', async () => {

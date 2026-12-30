@@ -250,4 +250,32 @@ describe('history', () => {
     expect(calls[0].end).toBe('2025-01-01')
     expect(calls.every(({ end }) => end <= '2025-01-01')).toBe(true)
   })
+
+  it('paces retry turns by Paris date rather than UTC created_at', async () => {
+    await saveSyncSettings(db, { datasets: ['daily'], collectorDailyBudget: 1 })
+    // Store recent days so only retry + backfill remain.
+    await store('daily', '2026-04-01', '2026-05-15', ['2026-04-15'])
+    await db
+      .prepare(
+        `INSERT INTO sync_job_day (dataset, date, status, last_attempt_at, collector_attempts, collector_next_on)
+         VALUES ('daily', '2026-04-15', 'missing', '2026-05-01T08:00:00.000Z', 1, '2026-05-10')`,
+      )
+      .run()
+    // A retry call at 00:30 Paris time on 2026-05-10 has UTC date 2026-05-09.
+    await db
+      .prepare(
+        `INSERT INTO conso_call (id, caller, lane, dataset, start, end_exclusive, date, created_at, expires_at, result)
+         VALUES ('r1', 'collector', 'retry', 'daily', '2026-04-10', '2026-04-11', '2026-05-10',
+           '2026-05-09T22:30:00.000Z', '2026-05-10T22:00:00.000Z', 'ok')`,
+      )
+      .run()
+
+    // Two Paris days later (2026-05-12): not yet 3 Paris days since 2026-05-10, so backfill goes first.
+    vi.setSystemTime(at('2026-05-12'))
+    expect((await coverage()).next[0].lane).toBe('backfill')
+
+    // Three Paris days later (2026-05-13): now it is the retry turn.
+    vi.setSystemTime(at('2026-05-13'))
+    expect((await coverage()).next[0].lane).toBe('retry')
+  })
 })

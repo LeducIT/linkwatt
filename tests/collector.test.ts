@@ -12,6 +12,7 @@ import { addDays, addMonths, daysBetween, eachDate } from '../src/domain/dates'
 import { meterFingerprint, METER_HEADER } from '../src/domain/meter'
 import worker from '../src/worker'
 import { ingest } from '../src/worker/ingest'
+import { closeConso } from '../src/worker/sync/budget'
 import { collectorCoverage } from '../src/worker/sync/collector'
 import { saveSyncSettings } from '../src/worker/sync/settings'
 import { syncStatus } from '../src/worker/sync/status'
@@ -60,6 +61,8 @@ describe('configuration', () => {
     ['CONSO_PRM', '123'],
     ['LINKWATT_PUSH_TOKEN', 'something'],
     ['LINKWATT_URL', 'http://linkwatt.example.com'],
+    ['LINKWATT_URL', 'ws://localhost'],
+    ['LINKWATT_URL', 'ftp://localhost'],
     ['LINKWATT_URL', 'https://linkwatt.example.com/app'],
     ['LINKWATT_URL', 'https://user:secret@linkwatt.example.com'],
     ['LINKWATT_URL', 'linkwatt'],
@@ -204,6 +207,37 @@ describe('a failed push', () => {
       end: addDays(TODAY, 1),
     })
   })
+
+  it('keeps an old gap in the gap lane after a failed push, ahead of backfill', async () => {
+    await saveSyncSettings(db, { datasets: ['load_curve'] })
+    const gap = eachDate('2026-03-01', '2026-03-08')
+    // Stored from 2026-01-01 onward, leaving older history to backfill before that.
+    await store('load_curve', '2026-01-01', TODAY, gap)
+    let pushes = 0
+    const { fetcher } = network({
+      instance: async (path, forward) =>
+        path.endsWith('/push') && ++pushes > 1 ? new Response('', { status: 500 }) : forward(),
+    })
+    expect(await run(fetcher)).toBe(1)
+    // Same day: the remaining gap days wait until tomorrow.
+    const sameDay = await coverage()
+    expect(sameDay.of('load_curve').waitingDays).toBeGreaterThan(0)
+    expect(sameDay.next.some((call) => call.lane === 'gap')).toBe(false)
+
+    // Next day: the remaining gap days return directly as a gap, before backfill.
+    vi.setSystemTime(at(addDays(TODAY, 1)))
+    await store('load_curve', TODAY, addDays(TODAY, 1))
+    const nextDay = await coverage()
+    expect(nextDay.next[0]).toEqual({
+      dataset: 'load_curve',
+      lane: 'gap',
+      start: '2026-03-03',
+      end: '2026-03-08',
+    })
+    const next = network()
+    expect(await run(next.fetcher)).toBe(0)
+    expect(next.calls[0]).toEqual({ dataset: 'load_curve', start: '2026-03-03', end: '2026-03-08' })
+  })
 })
 
 describe('the endpoints', () => {
@@ -312,6 +346,10 @@ describe('the endpoints', () => {
     const headers = { Authorization: `Bearer ${pushToken}`, [METER_HEADER]: fingerprint }
     const blocked = { id, result: 'blocked', status: 403 }
     expect((await send('POST', '/api/ingest/outcome', blocked, headers)).status).toBe(409)
+    expect(
+      await closeConso(db, { id, caller: 'collector', result: 'blocked', status: 403 }, new Date()),
+    ).toBe(false)
+    expect((await syncStatus(env, new Date())).ban.count).toBe(0)
     await db.prepare("UPDATE conso_call SET caller = 'collector'").run()
     expect((await send('POST', '/api/ingest/outcome', blocked, headers)).status).toBe(200)
     expect((await send('POST', '/api/ingest/outcome', blocked, headers)).status).toBe(409)

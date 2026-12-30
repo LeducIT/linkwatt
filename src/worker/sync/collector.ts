@@ -17,7 +17,7 @@ import {
   CONSO_MAX_DAILY_CALLS,
   IGNORED_BAN_KEY,
   reserveConso,
-  STILL_OPEN,
+  stillOpen,
   type Caller,
 } from './budget'
 import { loadSyncSettings } from './settings'
@@ -128,7 +128,7 @@ export async function collectorCoverage(db: D1Database, now = new Date()): Promi
     // Older calls all rank as "long ago".
     db
       .prepare(
-        `SELECT dataset, lane, max(created_at) AS at FROM conso_call
+        `SELECT dataset, lane, max(created_at) AS at, max(date) AS date FROM conso_call
          WHERE lane IS NOT NULL AND date >= ?1 GROUP BY dataset, lane`,
       )
       .bind(addDays(today, -90)),
@@ -234,12 +234,14 @@ function missingRanges(from: string, marks: Uint8Array): DayRange[] {
   return ranges
 }
 
-function lastCalls(groups: { dataset: MeterDataset; lane: Lane; at: string }[]): LastCalls {
+function lastCalls(
+  groups: { dataset: MeterDataset; lane: Lane; at: string; date: string }[],
+): LastCalls {
   const last: LastCalls = { recent: {}, history: {}, retry: null }
-  for (const { dataset, lane, at } of groups) {
+  for (const { dataset, lane, at, date } of groups) {
     const list = lane === 'recent' ? last.recent : last.history
     if (at > (list[dataset] ?? '')) list[dataset] = at
-    if (lane === 'retry' && at > (last.retry ?? '')) last.retry = at
+    if (lane === 'retry' && date > (last.retry ?? '')) last.retry = date
   }
   return last
 }
@@ -351,6 +353,8 @@ export async function closeForCollector(
   if (!call) return false
   const { dataset, start, end } = call
   const today = parisToday(now)
+  const failed = !['ok', 'no_data', 'out_of_history'].includes(result)
+  const open = stillOpen('collector')
   const extra: D1PreparedStatement[] = []
 
   if (result === 'out_of_history') {
@@ -361,18 +365,21 @@ export async function closeForCollector(
         db
           .prepare(
             `INSERT INTO conso_unavailable (dataset, reason, start, end_exclusive)
-             SELECT ?2, 'out_of_history', '2000-01-01', ?3 WHERE ${STILL_OPEN}
+             SELECT ?2, 'out_of_history', '2000-01-01', ?3 WHERE ${open}
              ON CONFLICT (dataset, reason, start) DO UPDATE
                SET end_exclusive = max(end_exclusive, excluded.end_exclusive)`,
           )
           .bind(id, dataset, limit),
       )
     }
+  }
+  if (result === 'out_of_history' || failed) {
+    // Same-day deduplication still holds via `last_attempt_at`; tomorrow the range returns to its lane.
     extra.push(
       db
         .prepare(
           `UPDATE sync_job_day SET collector_attempts = max(0, collector_attempts - 1), collector_next_on = ?5
-           WHERE dataset = ?2 AND date >= ?3 AND date < ?4 AND ${STILL_OPEN}`,
+           WHERE dataset = ?2 AND date >= ?3 AND date < ?4 AND ${open}`,
         )
         .bind(id, dataset, start, end, addDays(today, 1)),
     )
@@ -386,7 +393,7 @@ export async function closeForCollector(
            SELECT ?2, 'no_data', ?3, ?4, CASE WHEN EXISTS (
              SELECT 1 FROM conso_unavailable WHERE dataset = ?2 AND reason = 'no_data'
                AND start < ?4 AND end_exclusive > ?3 AND recheck_on <= ?5
-           ) THEN NULL ELSE ?6 END WHERE ${STILL_OPEN}
+           ) THEN NULL ELSE ?6 END WHERE ${open}
            ON CONFLICT (dataset, reason, start) DO UPDATE
              SET end_exclusive = excluded.end_exclusive, recheck_on = excluded.recheck_on`,
         )
@@ -394,12 +401,11 @@ export async function closeForCollector(
     )
   }
 
-  const failed = !['ok', 'no_data', 'out_of_history'].includes(result)
   extra.push(
     db
       .prepare(
         `UPDATE sync_job SET status = ?3, source = 'collector', last_attempt_at = ?4, last_error = ?5
-         WHERE dataset = ?2 AND ${STILL_OPEN}`,
+         WHERE dataset = ?2 AND ${open}`,
       )
       .bind(
         id,

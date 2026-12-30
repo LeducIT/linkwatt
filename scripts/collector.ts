@@ -39,7 +39,10 @@ function readConfig(values: Record<(typeof SECRETS)[number], string>): Config {
   }
   const url = URL.canParse(values.LINKWATT_URL) ? new URL(values.LINKWATT_URL) : null
   const plain = url !== null && url.href === `${url.origin}/`
-  if (!plain || (url.protocol !== 'https:' && !LOOPBACK.has(url.hostname))) {
+  if (
+    !plain ||
+    (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.has(url.hostname)))
+  ) {
     throw invalid('LINKWATT_URL', 'an https:// origin without a path expected')
   }
   return {

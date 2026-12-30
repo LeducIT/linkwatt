@@ -120,7 +120,7 @@ export async function reserveConso(
 /**
  * Records how a reserved call ended, once, and lets the next one go. A refusal starts the
  * back-off for both callers. `extra` statements run first, in the same transaction: they must
- * check `STILL_OPEN`. Returns false when the call is unknown or already closed.
+ * check `stillOpen(caller)`. Returns false when the call is unknown or already closed.
  */
 export async function closeConso(
   db: D1Database,
@@ -148,7 +148,8 @@ export async function closeConso(
 }
 
 /** Condition for the statements given to `closeConso()`, where `?1` is the id of the call. */
-export const STILL_OPEN = 'EXISTS (SELECT 1 FROM conso_call WHERE id = ?1 AND result IS NULL)'
+export const stillOpen = (caller: Caller) =>
+  `EXISTS (SELECT 1 FROM conso_call WHERE id = ?1 AND caller = '${caller}' AND result IS NULL)`
 
 export async function callsUsed(db: D1Database, service: Service, now: Date): Promise<number> {
   const used = await db
@@ -171,7 +172,7 @@ function block(
       `UPDATE sync_job SET
          blocked_until = CASE block_count WHEN 0 THEN ?2 WHEN 1 THEN ?3 ELSE ?4 END,
          blocked_reason = ?5, blocked_by = ?6, block_count = block_count + 1
-       WHERE ${METER_JOBS} AND ${STILL_OPEN}`,
+       WHERE ${METER_JOBS} AND ${stillOpen(caller)}`,
     )
     .bind(id, ...until, reason, caller)
 }
@@ -184,7 +185,7 @@ function unblock(db: D1Database, id: string, caller: Caller, now: Date): D1Prepa
   return db
     .prepare(
       `UPDATE sync_job SET blocked_until = NULL, blocked_reason = NULL, blocked_by = NULL, block_count = 0
-       WHERE ${METER_JOBS} AND blocked_until <= ?2 AND coalesce(blocked_by, 'worker') = ?3 AND ${STILL_OPEN}`,
+       WHERE ${METER_JOBS} AND blocked_until <= ?2 AND coalesce(blocked_by, 'worker') = ?3 AND ${stillOpen(caller)}`,
     )
     .bind(id, now.toISOString(), caller)
 }
