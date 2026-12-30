@@ -22,9 +22,10 @@ npm run format:check
 npm run typecheck
 npm test
 npm run build
+npm run test:e2e
 ```
 
-GitHub Actions runs these four commands on every pull request. The tests run the Worker on workerd with a real local D1, through Miniflare. They never reach the network.
+GitHub Actions runs these five commands on every pull request. The `npm test` tests run the Worker on workerd with a real local D1, through Miniflare. They never reach the network. `npm run test:e2e` checks the dashboard layout in headless Chromium against a mocked API; install the browser once with `npx playwright install chromium`.
 
 | Path                      | Content                                                                     |
 | ------------------------- | --------------------------------------------------------------------------- |

@@ -13,6 +13,7 @@
     "build": "vite build && wrangler deploy --dry-run --outdir dist/worker",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "import": "esbuild scripts/import.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/import.mjs --log-level=warning && node --env-file-if-exists=.import.env dist/import.mjs",
@@ -51,6 +52,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
