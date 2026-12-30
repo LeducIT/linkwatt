@@ -42,6 +42,8 @@ const KEPT_DAYS = 7
 const MAX_STALE_DAYS = 60
 
 type Island = { dataset: MeterDataset; kind: string; first: string; last: string }
+/** `held`: still left alone. A range without data is then due for one more check. */
+type Written = Island & { held: 0 | 1 }
 type JobRow = {
   dataset: MeterDataset
   blocked_until: string | null
@@ -114,8 +116,8 @@ export async function collectorCoverage(db: D1Database, now = new Date()): Promi
       .bind(daily, today, new Date(dayBounds(today).start * 1000).toISOString()),
     db
       .prepare(
-        `SELECT dataset, reason AS kind, start AS first, end_exclusive AS last FROM conso_unavailable
-         WHERE recheck_on IS NULL OR recheck_on > ?1`,
+        `SELECT dataset, reason AS kind, start AS first, end_exclusive AS last,
+           (recheck_on IS NULL OR recheck_on > ?1) AS held FROM conso_unavailable`,
       )
       .bind(today),
     db
@@ -142,7 +144,7 @@ export async function collectorCoverage(db: D1Database, now = new Date()): Promi
       .bind(today, at),
   ])
   const rows = <T>(index: number) => batch[index].results as T[]
-  const [present, asked, unavailable] = [rows<Island>(2), rows<Island>(3), rows<Island>(4)]
+  const [present, asked, written] = [rows<Island>(2), rows<Island>(3), rows<Written>(4)]
   const stale = rows<{ date: string }>(5).map(({ date }) => date)
   const jobs = new Map(rows<JobRow>(6).map((job) => [job.dataset, job]))
   const [state] = rows<{ used: number | null; busy: 0 | 1; ignored: string | null }>(8)
@@ -151,16 +153,20 @@ export async function collectorCoverage(db: D1Database, now = new Date()): Promi
   const days = datasets.map((dataset): DatasetDays => {
     const from = historyStart(dataset, today)
     const marks = new Uint8Array(daysBetween(from, today))
-    const paint = (value: number, start: string, end: string) => {
+    const empty = new Uint8Array(marks.length)
+    const paint = (value: number, start: string, end: string, on = marks) => {
       const [first, last] = [daysBetween(from, start), daysBetween(from, end)]
-      if (last > 0) marks.fill(value, Math.max(0, first), last)
+      if (last > 0) on.fill(value, Math.max(0, first), last)
     }
-    const own = (list: Island[]) => list.filter((row) => row.dataset === dataset)
+    const own = <T extends Island>(list: T[]) => list.filter((row) => row.dataset === dataset)
     // Each step overrides the ones before: stored data always wins.
     for (const { kind, first, last } of own(asked)) {
       paint(kind === 'waiting' ? mark.waiting : mark.retry, first, addDays(last, 1))
     }
-    for (const { first, last } of own(unavailable)) paint(mark.unavailable, first, last)
+    for (const { kind, first, last, held } of own(written)) {
+      if (held) paint(mark.unavailable, first, last)
+      if (kind === 'no_data') paint(1, first, last, empty)
+    }
     if (dataset === 'load_curve') {
       stale.forEach((date, index) => {
         if (complete.has(date)) paint(mark.present, date, addDays(date, 1))
@@ -168,7 +174,7 @@ export async function collectorCoverage(db: D1Database, now = new Date()): Promi
       })
     }
     for (const { first, last } of own(present)) paint(mark.present, first, addDays(last, 1))
-    const refused = own(unavailable).filter((row) => row.kind === 'out_of_history')
+    const refused = own(written).filter((row) => row.kind === 'out_of_history')
     return {
       dataset,
       from,
@@ -179,6 +185,7 @@ export async function collectorCoverage(db: D1Database, now = new Date()): Promi
           .sort()
           .at(-1) ?? null,
       marks,
+      empty,
     }
   })
 
@@ -237,10 +244,11 @@ function missingRanges(from: string, marks: Uint8Array): DayRange[] {
 function lastCalls(
   groups: { dataset: MeterDataset; lane: Lane; at: string; date: string }[],
 ): LastCalls {
-  const last: LastCalls = { recent: {}, history: {}, retry: null }
+  const last: LastCalls = { recent: {}, history: null, retry: null }
   for (const { dataset, lane, at, date } of groups) {
-    const list = lane === 'recent' ? last.recent : last.history
-    if (at > (list[dataset] ?? '')) list[dataset] = at
+    if (lane !== 'recent') {
+      if (at > (last.history ?? '')) last.history = at
+    } else if (at > (last.recent[dataset] ?? '')) last.recent[dataset] = at
     if (lane === 'retry' && date > (last.retry ?? '')) last.retry = date
   }
   return last

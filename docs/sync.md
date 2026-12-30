@@ -112,19 +112,29 @@ Every run asks the instance which days are missing. A daily total counts as pres
 
 - **Recent days.** One call brings yesterday and the earlier missing days that fit: 7 days of load curve, or 179 days of the others.
 - **Gaps.** Every older missing day since your instance holds data, however long the outage lasted, including those that the Worker gave up after 5 attempts.
-- **History.** Then the days before, from the newest to the oldest: about 36 months of `daily` and `max_power`, and 24 months of `load_curve`.
+- **History.** Then the days before, from the newest to the oldest, one dataset after the other: the 36 months or so of `daily`, then those of `max_power`, then the 24 months of `load_curve`. One call brings 6 months of daily totals, which matter most.
 
-Three datasets every day would use the three calls and leave no room for the history. So four things take turns, and the one that has waited longest goes first: the recent days of each dataset, and gaps or history. Each of them gets 3 days out of 4. A dataset that skips a day loses nothing: its next call brings both days. With fewer calls or datasets the same rule applies, and nothing can wait forever.
+Three datasets every day would use the three calls and leave no room for the history. So four things take turns, and the one that has waited longest goes first: the recent days of each dataset, and gaps or history. Each of them gets 3 days out of 4. A dataset that skips a day loses nothing: its next call brings both days. With fewer calls or datasets the same rule applies, and nothing can wait forever. The calls for recent days are made first in a run, so that a failing call for old days cannot stop them.
 
-With the default settings, daily totals and highest power are complete after about 3 weeks. The load curve needs more than 100 calls, or about 4 months. **To get it at once, [use Conso Downloader](#load-curve-use-conso-downloader)**: the collector then only fills what is left.
+With the default settings, daily totals are complete after about 10 days, and highest power after about 3 weeks. A load curve of 24 months needs more than 100 calls, or about 4 months. **To get it at once, [use Conso Downloader](#load-curve-use-conso-downloader)**: the collector then only fills what is left.
+
+#### A load curve that starts late
+
+Enedis often has a load curve for a few months only, for instance since hourly collection was enabled. Asking for all the weeks before would take about 100 calls for nothing:
+
+- After 3 weeks in a row without data, the collector stops going week by week. It asks for one week every 3 months, further back, but not in the oldest month, which Enedis is about to drop.
+- When such a week has data, the collector asks for the weeks above it until one is empty, then goes on below it.
+- The weeks that were skipped stay listed as missing, but are not asked for. A load curve that lasted less than 3 months between two of those tries can be missed. [Import it](#load-curve-use-conso-downloader) if you know of one.
+
+Weeks that ended less than 30 days ago do not count, since their data may only be late.
 
 What does not come back complete:
 
 | Answer                                          | What happens                                                                                              |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | A recent day is empty or partial                | It is asked for again the next day, 4 times, then after 7, 14, 30 and 90 days                             |
-| An older day is empty or partial                | It is asked for again after 7, 30, then every 90 days, and does not delay the rest                        |
-| Enedis says that an old range has no data       | It is left alone, then checked once more after 90 days                                                    |
+| An older day is partial                         | It is asked for again after 7, 30, then every 90 days, and does not delay the rest                        |
+| An old range is empty, or Enedis says so        | It is left alone, then checked once more after 90 days. A range is old when it ended 30 days ago or more  |
 | Enedis says that a range is older than it keeps | Its first day is written off. The next calls halve the range, so the days still available are all fetched |
 
 No available day is given up for good. A day leaves the list when it is stored, or when it is older than what Enedis keeps. `GET /api/sync` lists the gaps of the last 14 days only. To make the collector ask again for the ranges that it left alone, run `npx wrangler d1 execute linkwatt --remote --command "DELETE FROM conso_unavailable"`.
@@ -155,7 +165,7 @@ Details stay in your instance: `GET /api/sync` shows the exact status of the las
 | Message                                                                        | Run     | Meaning                                                                                                                                                        |
 | ------------------------------------------------------------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sync ok`                                                                      | Success | The planned calls were made and stored. Enedis may have had nothing to give for some days: they stay missing                                                   |
-| `nothing to fetch`                                                             | Success | No day is missing                                                                                                                                              |
+| `nothing to fetch`                                                             | Success | No day is missing, or none is left to ask for now                                                                                                              |
 | `collector not configured`                                                     | Success | None of the four secrets exists                                                                                                                                |
 | `collector paused`                                                             | Success | `collectorDailyBudget` is 0                                                                                                                                    |
 | `daily budget used`, `already asked today`                                     | Success | Nothing more can be asked for before tomorrow                                                                                                                  |

@@ -75,12 +75,14 @@ export type DatasetDays = {
   floor: string | null
   /** One mark per day from `from` to yesterday. */
   marks: Uint8Array
+  /** 1 for each of these days that was in an old range without data, even if due for a recheck. */
+  empty: Uint8Array
 }
 
 /** When each kind of call was last made: ISO instants for recent/history, Paris date for retry. */
 export type LastCalls = {
   recent: Partial<Record<MeterDataset, string>>
-  history: Partial<Record<MeterDataset, string>>
+  history: string | null
   retry: string | null
 }
 
@@ -89,6 +91,12 @@ const RECENT_DAYS = 7
 const RETRY_EVERY_DAYS = 3
 /** The limit of Enedis moves every day, and a run can be missed: a floor is known only roughly. */
 const FLOOR_MARGIN_DAYS = 31
+/** Older days are fetched in this order: a call brings 6 months of daily totals, which matter most. */
+const HISTORY_ORDER: readonly MeterDataset[] = ['daily', 'max_power', 'load_curve']
+/** After as many days of load curve without data, older weeks are only probed. */
+const SILENT_DAYS = 3 * CONSO_SPAN_DAYS.load_curve
+/** Days skipped between two probes: with the week of the probe, one call for 3 months. */
+const PROBE_SKIP_DAYS = 12 * 7
 
 const isDue = (state: number) => state === mark.wanted || state === mark.retry
 
@@ -113,11 +121,58 @@ function take(days: DatasetDays, newest: number, lane: Lane): PlannedCall {
   return { dataset, lane, start: addDays(from, oldest), end: addDays(from, newest + 1) }
 }
 
-function newestDay({ marks }: DatasetDays, first: number, accepts: (state: number) => boolean): number {
-  for (let day = marks.length - 1; day >= Math.max(0, first); day--) {
+function newestDay(
+  { marks }: DatasetDays,
+  first: number,
+  accepts: (state: number) => boolean,
+  last = marks.length - 1,
+): number {
+  for (let day = last; day >= Math.max(0, first); day--) {
     if (accepts(marks[day])) return day
   }
   return -1
+}
+
+/**
+ * The day with which the next backfill call of a dataset ends, or -1. Usually the newest wanted day.
+ *
+ * A load curve often starts long after the meter, and asking for every week before that would cost
+ * about 100 calls. After 3 weeks without data, one week is tried every 3 months further back. When
+ * such a probe brings data, the weeks above it are asked for until one is empty, and the backfill
+ * goes on below it. Data that lasted less than 3 months between two probes can be missed.
+ */
+function backfillDay(days: DatasetDays): number {
+  const { dataset, marks, empty } = days
+  const wanted = (state: number) => state === mark.wanted
+  if (dataset !== 'load_curve') return newestDay(days, 0, wanted)
+
+  /** Days without data since the last day with some, and the oldest day looked at among them. */
+  let silent = 0
+  let reached = 0
+  for (let day = marks.length - 1; day >= 0; day--) {
+    const state = marks[day]
+    if (state !== mark.present && empty[day]) {
+      silent++
+      reached = day
+    } else if (state === mark.wanted) {
+      if (silent < SILENT_DAYS) return day
+    } else if (state === mark.planned) {
+      // A probe of this run: the next one goes further back.
+      reached = day
+    } else if (state !== mark.unavailable) {
+      // Stored, or answered in part. After a silence, this is what a probe found.
+      if (silent >= SILENT_DAYS && marks[day + 1] === mark.wanted) {
+        let last = day + 1
+        while (last - day < CONSO_SPAN_DAYS[dataset] && marks[last + 1] === mark.wanted) last++
+        return last
+      }
+      silent = 0
+    }
+  }
+  // The oldest month is about to leave what Enedis keeps. Trying it would start over each time the
+  // window moves past an earlier try.
+  if (silent < SILENT_DAYS) return -1
+  return newestDay(days, FLOOR_MARGIN_DAYS, wanted, reached - 1 - PROBE_SKIP_DAYS)
 }
 
 /**
@@ -125,6 +180,9 @@ function newestDay({ marks }: DatasetDays, first: number, accepts: (state: numbe
  * that has waited longest first, so none can starve: with 3 datasets and 3 calls, each of these
  * four gets 3 days out of 4. A dataset that skips a day loses nothing, since its next call also
  * covers the days it missed. A turn that has nothing to fetch goes to the history.
+ *
+ * The history does not take turns: gaps first, then older days in the order of `HISTORY_ORDER`.
+ * The recent days are listed first, so that a call for old days that fails cannot stop them.
  *
  * `marks` is used as working memory.
  */
@@ -139,33 +197,32 @@ export function planCalls(
     return newest < 0 ? [] : [take(days, newest, 'recent')]
   })
 
-  const history: LastCalls['history'] = { ...last.history }
+  const ordered = [...datasets].sort(
+    (a, b) => HISTORY_ORDER.indexOf(a.dataset) - HISTORY_ORDER.indexOf(b.dataset),
+  )
   let retryTurn = last.retry === null || last.retry <= addDays(today, -RETRY_EVERY_DAYS)
-  let taken = 0
-  const pick = (lane: Lane, state: Mark, since: (days: DatasetDays) => number): PlannedCall | null => {
-    const found = datasets
-      .map((days) => ({ days, newest: newestDay(days, since(days), (value) => value === state) }))
-      .filter(({ newest }) => newest >= 0)
-      .sort((a, b) => compare(history[a.days.dataset] ?? '', history[b.days.dataset] ?? ''))[0]
-    if (!found) return null
-    // After every instant: this dataset now goes last.
-    history[found.days.dataset] = `~${taken++}`
-    return take(found.days, found.newest, lane)
+  const pick = (lane: Lane, newest: (days: DatasetDays) => number): PlannedCall | null => {
+    for (const days of ordered) {
+      const day = newest(days)
+      if (day >= 0) return take(days, day, lane)
+    }
+    return null
   }
   const nextHistory = (): PlannedCall | null => {
-    const gap = pick('gap', mark.wanted, (days) => daysBetween(days.from, days.since))
+    const gap = pick('gap', (days) =>
+      newestDay(days, daysBetween(days.from, days.since), (state) => state === mark.wanted),
+    )
     if (gap) return gap
-    const retry = () => pick('retry', mark.retry, () => 0)
-    const backfill = () => pick('backfill', mark.wanted, () => 0)
+    const retry = () => pick('retry', (days) => newestDay(days, 0, (state) => state === mark.retry))
+    const backfill = () => pick('backfill', backfillDay)
     const call = retryTurn ? (retry() ?? backfill()) : (backfill() ?? retry())
     if (call?.lane === 'retry') retryTurn = false
     return call
   }
 
-  const lastHistory = Object.values(last.history).sort().at(-1) ?? ''
   const turns = [
     ...recent.map((call) => ({ at: last.recent[call.dataset] ?? '', next: () => call })),
-    { at: lastHistory, next: nextHistory },
+    { at: last.history ?? '', next: nextHistory },
   ].sort((a, b) => compare(a.at, b.at))
 
   const plan: PlannedCall[] = []
@@ -178,7 +235,7 @@ export function planCalls(
     if (!call) break
     plan.push(call)
   }
-  return plan
+  return plan.sort((a, b) => Number(b.lane === 'recent') - Number(a.lane === 'recent'))
 }
 
 function compare(a: string, b: string): number {

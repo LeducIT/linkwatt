@@ -226,20 +226,121 @@ describe('history', () => {
     expect((await coverage()).of('daily').missingDays).toBe(1)
   })
 
-  it('moves on when a range keeps coming back empty', async () => {
+  const noData = () => enedis(404, { error: 'no_data_found', error_description: '' })
+  const emptySuccess = () => Response.json({ grandeur: [] })
+
+  /** A meter whose load curve only exists on these periods, run once a day. */
+  async function loadCurveOn(
+    periods: [start: string, end: string][],
+    days: number,
+    nothing: () => Response,
+  ) {
     await saveSyncSettings(db, { datasets: ['load_curve'] })
     const { calls, fetcher } = network({
-      conso: ({ end }) => (end < '2026-04-10' ? Response.json({ grandeur: [] }) : undefined),
+      conso: ({ start, end }) => {
+        const found = periods.find(([first, last]) => first < end && last > start)
+        if (!found) return nothing()
+        const [first, last] = found
+        return Response.json(
+          measure('load_curve', first > start ? first : start, last < end ? last : end),
+        )
+      },
     })
-    for (let day = 0; day < 12; day++) {
+    for (let day = 0; day < days; day++) {
       vi.setSystemTime(at(addDays(TODAY, day)))
       expect(await run(fetcher)).toBe(0)
     }
-    const starts = calls.filter(({ end }) => end < '2026-04-10').map(({ start }) => start)
-    expect(starts.length).toBeGreaterThan(15)
-    // Some are tried again, but most calls go further back.
-    expect(new Set(starts).size).toBeGreaterThan(starts.length * 0.75)
-    expect(starts.toSorted()[0] < '2025-12-15').toBe(true)
+    const stored = await rows<{ date: string }>('SELECT date FROM day WHERE curve_rev > 0 ORDER BY date')
+    return { calls, fetcher, stored: stored.map(({ date }) => date) }
+  }
+
+  it.each([
+    ['refusals for lack of data', noData],
+    ['empty answers', emptySuccess],
+  ])('probes a load curve that starts recently every 3 months, on %s', async (_, nothing) => {
+    const first = addDays(TODAY, -40)
+    const days = 12
+    const { calls, fetcher, stored } = await loadCurveOn([[first, '2027-01-01']], days, nothing)
+    expect(stored).toEqual(eachDate(first, addDays(TODAY, days - 1)))
+    // Week by week, 24 months would take about 100 calls.
+    // The week that holds the first day with data is partial: its last days are retried apart.
+    const old = calls.filter(({ end }) => end <= addDays(first, -2))
+    // 3 weeks without data, then 6 probes. The oldest month is not worth a try.
+    expect(old).toHaveLength(9)
+    const probes = old.slice(3).map(({ start }) => start)
+    probes.slice(1).forEach((start, index) => expect(daysBetween(start, probes[index])).toBe(91))
+
+    // Nothing is left to probe, and the recent days are still asked for.
+    for (const day of [days, days + 1]) {
+      vi.setSystemTime(at(addDays(TODAY, day)))
+      const before = calls.length
+      await run(fetcher)
+      expect(calls.slice(before)).toEqual([expect.objectContaining({ end: addDays(TODAY, day) })])
+    }
+
+    // Once the ranges are due for their last check, the backfill does not go week by week again.
+    for (let day = 100; day < 112; day++) {
+      vi.setSystemTime(at(addDays(TODAY, day)))
+      await run(fetcher)
+    }
+    const backfills = await rows(
+      `SELECT * FROM conso_call WHERE lane = 'backfill' AND date >= '${addDays(TODAY, days)}'`,
+    )
+    expect(backfills.length).toBeLessThanOrEqual(2)
+    const rechecked = await rows('SELECT * FROM conso_unavailable WHERE recheck_on IS NULL')
+    expect(rechecked.length).toBeGreaterThan(5)
+  })
+
+  it('fills around what a probe finds', { timeout: 60_000 }, async () => {
+    const recent = addDays(TODAY, -40)
+    const island: [string, string] = [addDays(TODAY, -420), addDays(TODAY, -300)]
+    const { calls, stored } = await loadCurveOn([island, [recent, '2027-01-01']], 30, noData)
+    expect(stored).toEqual([...eachDate(...island), ...eachDate(recent, addDays(TODAY, 29))])
+    expect(calls.length).toBeLessThan(30 + 45)
+  })
+
+  it('records an empty answer for an old range only', async () => {
+    await saveSyncSettings(db, { datasets: ['daily'] })
+    const { fetcher } = network({ conso: emptySuccess })
+    expect(await run(fetcher)).toBe(0)
+    // The newest call covers yesterday: its data may only be late.
+    expect(
+      await rows(`SELECT reason FROM conso_unavailable WHERE end_exclusive > '${addDays(TODAY, -30)}'`),
+    ).toEqual([])
+    expect(await rows('SELECT DISTINCT reason FROM conso_unavailable')).toEqual([{ reason: 'no_data' }])
+    expect(await rows('SELECT result FROM conso_call')).toEqual(Array(3).fill({ result: 'no_data' }))
+  })
+
+  it('takes points without a value for an empty answer', async () => {
+    await saveSyncSettings(db, { datasets: ['daily'], collectorDailyBudget: 1 })
+    const { requests, fetcher } = network({
+      conso: ({ start, end }) => {
+        const body = measure('daily', start, end) as { grandeur: { points: { v: null }[] }[] }
+        for (const point of body.grandeur[0].points) point.v = null
+        return Response.json(body)
+      },
+    })
+    expect(await run(fetcher)).toBe(0)
+    expect(requests).not.toContain('POST /api/ingest/push')
+    expect(await rows('SELECT result FROM conso_call')).toEqual([{ result: 'no_data' }])
+  })
+
+  it('asks for the recent days first, so that a failing old range cannot stop them', async () => {
+    await run(network().fetcher)
+    vi.setSystemTime(at(addDays(TODAY, 1)))
+    const old = addDays(TODAY, -100)
+    const { calls, fetcher } = network({
+      conso: ({ end }) => (end < old ? enedis(500, { error: 'server_error' }) : undefined),
+    })
+    // The history has waited longest, and fails.
+    expect(await run(fetcher)).toBe(1)
+    expect(calls.map(({ end }) => end < old)).toEqual([false, false, true])
+    for (const day of [2, 3, 4]) {
+      vi.setSystemTime(at(addDays(TODAY, day)))
+      const before = calls.length
+      await run(fetcher)
+      expect(calls[before].end).toBe(addDays(TODAY, day))
+    }
   })
 
   it('does not fetch what an import or a push already brought', async () => {
