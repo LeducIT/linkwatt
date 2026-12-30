@@ -1,7 +1,8 @@
 import { meterDatasets } from '../../domain/readings'
 import { addDays, parisToday } from '../../domain/dates'
 import type { Bindings } from '../auth/middleware'
-import { callsUsed } from './budget'
+import { callsUsed, type Caller } from './budget'
+import { collectorStatus } from './collector'
 import { readConsoConfig } from './conso'
 import { gapWindow, loadDayStates, MAX_DAY_ATTEMPTS } from './days'
 import { loadSyncSettings } from './settings'
@@ -15,6 +16,7 @@ type JobRow = {
   last_error: string | null
   blocked_until: string | null
   blocked_reason: string | null
+  blocked_by: Caller | null
   block_count: number
 }
 
@@ -43,8 +45,11 @@ export async function syncStatus(env: Bindings, now = new Date()) {
       active: Boolean(meter?.blocked_until && meter.blocked_until > now.toISOString()),
       until: meter?.blocked_until ?? null,
       reason: meter?.blocked_reason ?? null,
+      // Earlier versions did not record it, and only the Worker called then.
+      by: meter?.blocked_until ? (meter.blocked_by ?? 'worker') : null,
       count: meter?.block_count ?? 0,
     },
+    collector: await collectorStatus(db, now),
     datasets: jobs.map((job) => ({
       dataset: job.dataset,
       status: job.status,

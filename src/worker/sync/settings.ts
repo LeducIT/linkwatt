@@ -7,14 +7,20 @@ export type SyncSettings = {
   consoDailyBudget: number
   /** Datasets to fetch, most important first: the first ones get the calls of a small budget. */
   datasets: MeterDataset[]
+  /**
+   * Most calls that the external collector may bring the day's total to. 0 pauses it. The Worker
+   * and the collector share one count, so together they never exceed the hard limit.
+   */
+  collectorDailyBudget: number
 }
 
 export const DEFAULT_SYNC_SETTINGS: SyncSettings = {
   consoDailyBudget: CONSO_MAX_DAILY_CALLS,
   datasets: [...meterDatasets],
+  collectorDailyBudget: CONSO_MAX_DAILY_CALLS,
 }
 
-const consoDailyBudget = z
+const dailyBudget = z
   .int()
   .min(0)
   .max(CONSO_MAX_DAILY_CALLS, `maximum ${CONSO_MAX_DAILY_CALLS} appels par jour`)
@@ -24,10 +30,18 @@ const datasets = z
   .refine((list) => new Set(list).size === list.length, 'jeu de données en double')
 
 export const syncSettingsPatch = z
-  .strictObject({ consoDailyBudget: consoDailyBudget.optional(), datasets: datasets.optional() })
+  .strictObject({
+    consoDailyBudget: dailyBudget.optional(),
+    datasets: datasets.optional(),
+    collectorDailyBudget: dailyBudget.optional(),
+  })
   .refine((patch) => Object.values(patch).some((value) => value !== undefined), 'aucun réglage fourni')
 
-const keys = { consoDailyBudget: 'sync_conso_daily_budget', datasets: 'sync_datasets' } as const
+const keys = {
+  consoDailyBudget: 'sync_conso_daily_budget',
+  datasets: 'sync_datasets',
+  collectorDailyBudget: 'sync_collector_daily_budget',
+} as const
 
 function parseStored<T>(schema: z.ZodType<T>, value: string | undefined, fallback: T): T {
   if (value === undefined) return fallback
@@ -41,17 +55,22 @@ function parseStored<T>(schema: z.ZodType<T>, value: string | undefined, fallbac
 /** Reads its own keys only: a version 1 instance keeps secrets in the same table. */
 export async function loadSyncSettings(db: D1Database): Promise<SyncSettings> {
   const { results } = await db
-    .prepare('SELECT key, value FROM settings WHERE key IN (?1, ?2)')
-    .bind(keys.consoDailyBudget, keys.datasets)
+    .prepare('SELECT key, value FROM settings WHERE key IN (?1, ?2, ?3)')
+    .bind(keys.consoDailyBudget, keys.datasets, keys.collectorDailyBudget)
     .all<{ key: string; value: string }>()
   const stored = new Map(results.map((row) => [row.key, row.value]))
   return {
     consoDailyBudget: parseStored(
-      consoDailyBudget,
+      dailyBudget,
       stored.get(keys.consoDailyBudget),
       DEFAULT_SYNC_SETTINGS.consoDailyBudget,
     ),
     datasets: parseStored(datasets, stored.get(keys.datasets), DEFAULT_SYNC_SETTINGS.datasets),
+    collectorDailyBudget: parseStored(
+      dailyBudget,
+      stored.get(keys.collectorDailyBudget),
+      DEFAULT_SYNC_SETTINGS.collectorDailyBudget,
+    ),
   }
 }
 

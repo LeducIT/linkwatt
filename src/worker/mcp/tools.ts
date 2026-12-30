@@ -330,9 +330,10 @@ export const tools: Tool[] = [
     inputSchema: objectSchema({}),
     async run(env) {
       // `GET /api/sync` is Access-only: settings and raw error messages stay there.
-      const { configured, budget, ban, datasets, gaps } = await syncStatus(env)
+      const { configured, budget, ban, collector, datasets, gaps } = await syncStatus(env)
+      const collected = collector.lastSeenAt !== null && !collector.silent
       return {
-        automaticSync: configured && budget.limit > 0,
+        automaticSync: collected || (configured && budget.limit > 0),
         providerCallsToday: { used: budget.used, limit: budget.limit },
         pausedByProvider: ban.active,
         pausedUntil: ban.active ? ban.until : null,

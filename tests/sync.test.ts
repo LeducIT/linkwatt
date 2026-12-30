@@ -1,19 +1,25 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { addDays, dayBounds, parisClock } from '../src/domain/dates'
+import { addDays } from '../src/domain/dates'
 import type { MeterDataset } from '../src/domain/readings'
 import { heatingDegreeDays } from '../src/domain/weather'
 import type { Bindings } from '../src/worker/auth/middleware'
 import { ingest } from '../src/worker/ingest'
 import { bundleSource, type Bundle } from '../src/worker/ingest/source'
 import { runDailySync } from '../src/worker/sync'
-import { BACK_OFF_DAYS, callConso, reserveCall } from '../src/worker/sync/budget'
+import {
+  BACK_OFF_DAYS,
+  callConso,
+  closeConso,
+  reserveCall,
+  reserveConso,
+} from '../src/worker/sync/budget'
 import { MAX_DAY_ATTEMPTS } from '../src/worker/sync/days'
-import { loadSyncSettings, saveSyncSettings } from '../src/worker/sync/settings'
+import { DEFAULT_SYNC_SETTINGS, loadSyncSettings, saveSyncSettings } from '../src/worker/sync/settings'
 import { syncStatus } from '../src/worker/sync/status'
+import { consoDatasets as names, measure, PRM } from './conso-mock'
 import { migrate, startWorker } from './worker-env'
 
-// Every value is invented. The meter number is not a real one.
-const PRM = '00000000000000'
+// Every value is invented.
 const now = new Date('2026-05-10T08:05:00Z')
 const yesterday = '2026-05-09'
 
@@ -40,11 +46,14 @@ beforeEach(async () => {
     [
       ...['interval', 'day', 'max_power', 'weather', 'tempo', 'tariff', 'settings', 'sync_job_day'],
       'api_budget',
+      'conso_call',
+      'conso_unavailable',
     ]
       .map((table) => `DELETE FROM ${table}`)
       .concat(
         `UPDATE sync_job SET status = 'idle', source = NULL, last_attempt_at = NULL, last_success_at = NULL,
-         last_error = NULL, blocked_until = NULL, blocked_reason = NULL, block_count = 0`,
+         last_error = NULL, blocked_until = NULL, blocked_reason = NULL, block_count = 0,
+         blocked_by = NULL, collector_since = NULL`,
       )
       .map((sql) => db.prepare(sql)),
   )
@@ -52,36 +61,6 @@ beforeEach(async () => {
 
 const rows = async (sql: string) => (await db.prepare(sql).all()).results
 const later = (days: number) => new Date(now.getTime() + days * 86_400_000)
-
-const names: Record<string, MeterDataset> = {
-  consommation_quotidienne: 'daily',
-  courbe_de_charge_consommation: 'load_curve',
-  puissance_conso_max_quotidienne: 'max_power',
-}
-
-/** What Conso API answers for a range, half-hourly for the load curve. */
-function measure(dataset: MeterDataset, start: string, end: string): object {
-  const points: object[] = []
-  for (let date = start; date < end; date = addDays(date, 1)) {
-    if (dataset === 'daily') points.push({ v: '6100', d: date })
-    if (dataset === 'max_power') points.push({ v: '2475', d: `${date} 04:40:46` })
-    if (dataset === 'load_curve') {
-      const bounds = dayBounds(date)
-      for (let at = bounds.start + 1800; at <= bounds.end; at += 1800) {
-        const clock = parisClock(at)
-        const time = [Math.floor(clock.minute / 60), clock.minute % 60, 0]
-        const stamp = `${clock.date} ${time.map((part) => String(part).padStart(2, '0')).join(':')}`
-        points.push({ v: '500', d: stamp, p: 'PT30M' })
-      }
-    }
-  }
-  const [grandeurPhysique, unite] = {
-    daily: ['EA', 'Wh'],
-    load_curve: ['PA', 'W'],
-    max_power: ['PMA', 'VA'],
-  }[dataset]
-  return { idPrm: PRM, grandeur: [{ grandeurMetier: 'CONS', grandeurPhysique, unite, points }] }
-}
 
 type Call = { dataset: MeterDataset; start: string; end: string }
 const empty = () => Response.json({ grandeur: [] })
@@ -236,15 +215,36 @@ describe('daily run', () => {
 })
 
 describe('call budget', () => {
-  it('lets only three of many concurrent calls through', async () => {
-    const taken = await Promise.all(Array.from({ length: 12 }, () => reserveCall(db, 'conso', 3, now)))
-    expect(taken.filter(Boolean)).toHaveLength(3)
+  /** Reserves a call for a day of its own, as if by the Worker. */
+  const reserve = (day: number, limit = 3) =>
+    reserveConso(
+      db,
+      {
+        caller: 'worker',
+        dataset: 'daily',
+        start: addDays('2026-04-01', day),
+        end: addDays('2026-04-02', day),
+      },
+      { limit, now },
+    )
+  const close = (id: string | null) =>
+    closeConso(db, { id: id!, caller: 'worker', result: 'ok', status: 200 }, now)
+
+  it('lets a single one of many concurrent calls through, and three in a day', async () => {
+    for (let round = 0; round < 5; round++) {
+      const taken = await Promise.all(Array.from({ length: 6 }, (_, i) => reserve(round * 6 + i)))
+      const granted = taken.filter((id) => id !== null)
+      expect(granted).toHaveLength(round < 3 ? 1 : 0)
+      for (const id of granted) expect(await close(id)).toBe(true)
+    }
     expect(await used()).toBe(3)
+    const taken = await Promise.all(Array.from({ length: 12 }, () => reserveCall(db, 'tempo', 2, now)))
+    expect(taken.filter(Boolean)).toHaveLength(2)
   })
 
   it('never goes above three, whatever limit is asked for or stored', async () => {
-    for (let i = 0; i < 3; i++) expect(await reserveCall(db, 'conso', 100, now)).toBe(true)
-    expect(await reserveCall(db, 'conso', 100, now)).toBe(false)
+    for (let i = 0; i < 3; i++) expect(await close(await reserve(i, 100))).toBe(true)
+    expect(await reserve(4, 100)).toBeNull()
     await expect(db.prepare('UPDATE api_budget SET used = 4').run()).rejects.toThrow(/constraint/i)
     await db.prepare("INSERT INTO settings VALUES ('sync_conso_daily_budget', '50')").run()
     expect((await loadSyncSettings(db)).consoDailyBudget).toBe(3)
@@ -314,6 +314,7 @@ describe('ban back-off', () => {
       active: true,
       until: later(BACK_OFF_DAYS[0]).toISOString(),
       reason: expect.stringMatching(/^HTTP \d{3} : /),
+      by: 'worker',
       count: 1,
     })
     expect(budget.used).toBe(1)
@@ -347,6 +348,7 @@ describe('ban back-off', () => {
       active: false,
       until: null,
       reason: null,
+      by: null,
       count: 0,
     })
   })
@@ -439,9 +441,17 @@ describe('settings', () => {
     await db.prepare("INSERT INTO settings VALUES ('conso_token', 'v1-secret')").run()
     await saveSyncSettings(db, { consoDailyBudget: 2, datasets: ['daily'] })
     await saveSyncSettings(db, { consoDailyBudget: 1 })
-    expect(await loadSyncSettings(db)).toEqual({ consoDailyBudget: 1, datasets: ['daily'] })
+    expect(await loadSyncSettings(db)).toEqual({
+      ...DEFAULT_SYNC_SETTINGS,
+      consoDailyBudget: 1,
+      datasets: ['daily'],
+    })
     await saveSyncSettings(db, { datasets: ['load_curve'] })
-    expect(await loadSyncSettings(db)).toEqual({ consoDailyBudget: 1, datasets: ['load_curve'] })
+    expect(await loadSyncSettings(db)).toEqual({
+      ...DEFAULT_SYNC_SETTINGS,
+      consoDailyBudget: 1,
+      datasets: ['load_curve'],
+    })
     expect(await rows("SELECT value FROM settings WHERE key = 'conso_token'")).toEqual([
       { value: 'v1-secret' },
     ])

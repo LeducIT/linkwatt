@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { CONSO_SPAN_DAYS } from '../src/domain/collection'
 import { addDays, compareDates, isValidIsoDate, parisToday } from '../src/domain/dates'
 import { meterFingerprint, METER_HEADER } from '../src/domain/meter'
 import { datasetGrandeurSpecs } from '../src/domain/parse'
@@ -181,8 +182,6 @@ async function explain(response: Response | Error): Promise<string> {
 
 /* Calling Conso API from the user's machine */
 
-/** Days per call. HA Linky, by the author of Conso API, asks for daily data by 179 days. */
-const SPAN: Record<MeterDataset, number> = { daily: 179, max_power: 179, load_curve: 7 }
 const PAUSE_MS = 60_000
 
 type State = {
@@ -208,8 +207,8 @@ export type FetchOptions = {
 /** Ranges are counted from the start date, so that they stay the same from one day to the next. */
 export function planRanges(dataset: MeterDataset, start: string, end: string) {
   const ranges: { dataset: MeterDataset; start: string; end: string }[] = []
-  for (let from = start; from < end; from = addDays(from, SPAN[dataset])) {
-    const to = addDays(from, SPAN[dataset])
+  for (let from = start; from < end; from = addDays(from, CONSO_SPAN_DAYS[dataset])) {
+    const to = addDays(from, CONSO_SPAN_DAYS[dataset])
     ranges.push({ dataset, start: from, end: to < end ? to : end })
   }
   return ranges

@@ -1,5 +1,8 @@
-import { daysBetween } from '../../domain/dates'
-import type { MeterDataset } from '../../domain/readings'
+import { CONSO_SPAN_DAYS } from '../../domain/collection.ts'
+import { daysBetween, isValidIsoDate } from '../../domain/dates.ts'
+import type { MeterDataset } from '../../domain/readings.ts'
+
+// Plain Node also runs this file, for `scripts/collector.ts`: see `src/domain/bundle.ts`.
 
 const endpoints: Record<MeterDataset, string> = {
   daily: 'consommation_quotidienne',
@@ -18,14 +21,20 @@ export type ConsoRequest = {
   end: string
 }
 
+/** Enedis answered, and said why it has nothing to give for the range. */
+export type Unavailable = 'no_data' | 'out_of_history'
+
 export class ConsoError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    /** The answer looks like a ban. Calling again would make it worse. */
-    readonly blocked = false,
-  ) {
+  readonly status: number
+  /** The answer looks like a ban. Calling again would make it worse. */
+  readonly blocked: boolean
+  readonly unavailable: Unavailable | null
+
+  constructor(message: string, status: number, blocked = false, unavailable: Unavailable | null = null) {
     super(message)
+    this.status = status
+    this.blocked = blocked
+    this.unavailable = unavailable
   }
 }
 
@@ -37,11 +46,16 @@ export function assertConsoRequest({ prm, dataset, start, end }: ConsoRequest): 
   if (!/^\d{14}$/.test(prm)) {
     throw new ConsoError('Le PRM doit contenir 14 chiffres', 400)
   }
+  if (!isValidIsoDate(start) || !isValidIsoDate(end)) {
+    throw new ConsoError('Dates AAAA-MM-JJ attendues', 400)
+  }
   if (start >= end) {
     throw new ConsoError('La date de début doit précéder la date de fin', 400)
   }
-  if (dataset === 'load_curve' && daysBetween(start, end) > 7) {
-    throw new ConsoError('La courbe de charge est limitée à 7 jours par appel', 400)
+  const span = CONSO_SPAN_DAYS[dataset]
+  if (daysBetween(start, end) > span) {
+    const name = dataset === 'load_curve' ? 'La courbe de charge' : `Le jeu de données ${dataset}`
+    throw new ConsoError(`${name} est limité à ${span} jours par appel`, 400)
   }
 }
 
@@ -52,6 +66,19 @@ export function assertConsoRequest({ prm, dataset, start, end }: ConsoRequest): 
 function isBlocked(status: number, text: string, json: boolean): boolean {
   if (status === 403 || status === 429) return true
   return !json && (status < 500 || /you have been blocked|error code: 10\d\d/i.test(text))
+}
+
+/**
+ * Recognises the only answers that speak about the data itself. The wording is the one that
+ * HA Linky, by the author of Conso API, relies on. Any other 400 or 404 stays an error.
+ */
+function unavailableReason(status: number, body: unknown): Unavailable | null {
+  if ((status !== 400 && status !== 404) || typeof body !== 'object') return null
+  const text = JSON.stringify(body)
+  if (/anterior to the meter.s last activation date|greater than the history deadline/i.test(text)) {
+    return 'out_of_history'
+  }
+  return /no_data_found|no measure found for this usage point/i.test(text) ? 'no_data' : null
 }
 
 /** `message`, then the reason given by Enedis when Conso API relays one. */
@@ -100,6 +127,7 @@ export async function fetchConso(
       errorMessage(body, response.status),
       response.status,
       isBlocked(response.status, text, body !== undefined),
+      unavailableReason(response.status, body),
     )
   }
   const { idPrm } = (body ?? {}) as { idPrm?: unknown }

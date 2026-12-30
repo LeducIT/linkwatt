@@ -1,6 +1,5 @@
-import { z } from 'zod'
-import { isValidEnedisStamp } from './dates'
-import { toIntervals, type Interval } from './intervals'
+import { isValidEnedisStamp } from './dates.ts'
+import { toIntervals, type Interval } from './intervals.ts'
 import {
   datasetGrandeurSpecs,
   parseDailyConsumption,
@@ -8,7 +7,7 @@ import {
   parseMaxPower,
   type DailyPoint,
   type MaxPowerPoint,
-} from './parse'
+} from './parse.ts'
 
 export const meterDatasets = ['daily', 'load_curve', 'max_power'] as const
 export type MeterDataset = (typeof meterDatasets)[number]
@@ -134,16 +133,6 @@ export function validateMeasurePayload(
 
   return raw as MeasurePayload
 }
-
-/** The "Mesure synchrone v2" body, as Enedis returns it and Conso API relays it. */
-export const measurePayload = z.custom<MeasurePayload>((raw) => {
-  try {
-    validateMeasurePayload(raw)
-    return true
-  } catch {
-    return false
-  }
-}, 'Mesure Conso API invalide')
 
 /** The only place where a raw payload becomes readings. */
 export function decode(dataset: MeterDataset, raw: unknown, validated = false): Readings {

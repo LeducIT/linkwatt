@@ -87,6 +87,19 @@ describe('schema', () => {
     )
   })
 
+  it('still takes what the Worker before the collector writes', async () => {
+    const reserve = `INSERT INTO api_budget (service, date, used) SELECT 'conso', '2026-05-10', 1
+      WHERE NOT EXISTS (SELECT 1 FROM sync_job WHERE dataset = 'daily' AND blocked_until > '2026-05-10')
+      ON CONFLICT (service, date) DO UPDATE SET used = used + 1 WHERE used < 3 RETURNING used`
+    expect(await rows(reserve)).toEqual([{ used: 1 }])
+    await run(`INSERT INTO sync_job_day (dataset, date, status, attempts, last_attempt_at, last_error)
+      VALUES ('daily', '2026-05-09', 'missing', 1, '2026-05-10', NULL)
+      ON CONFLICT (dataset, date) DO UPDATE SET attempts = attempts + excluded.attempts`)
+    await run(`UPDATE sync_job SET blocked_until = '2026-05-17', blocked_reason = 'HTTP 403',
+      block_count = block_count + 1`)
+    expect(await rows(reserve)).toEqual([])
+  })
+
   it('prefers the official total and reports coverage', async () => {
     await run(`INSERT INTO day (date, official_wh, curve_wh, covered_minutes, expected_minutes) VALUES
       ('2026-05-01', 6100, 3000, 720, 1440), ('2026-05-02', NULL, 6000, 1440, 1440)`)
