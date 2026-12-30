@@ -25,6 +25,8 @@ export type Forecast = {
   estimate: true
   /** What is known since the start of the month. */
   toDate: Pick<Totals, 'totalWh' | 'cost' | 'completeness'>
+  /** Days known entirely among the last 28. The projection needs 7. */
+  recentDays: number
   /** The whole month. Null when there are fewer than 7 recent days to learn from. */
   projection: {
     totalWh: number
@@ -35,6 +37,8 @@ export type Forecast = {
     projectedDays: number
     /** Recent days the estimate rests on. */
     basedOnDays: number
+    /** Some of these costs rest on an estimated peak and off-peak split. */
+    splitEstimated: boolean
   } | null
 }
 
@@ -84,6 +88,7 @@ export function forecastMonth(today: string, history: History): Forecast {
     today,
     estimate: true,
     toDate: { totalWh, cost, completeness },
+    recentDays: 0,
     projection: null,
   }
 
@@ -92,18 +97,22 @@ export function forecastMonth(today: string, history: History): Forecast {
     const record = history.days.get(date)
     if (record && dayEnergy(record).whole) recent.push(record)
   }
+  result.recentDays = recent.length
   if (recent.length < MIN_DAYS) return result
 
   const energy: Sample[] = recent.map((record) => ({
     weekday: isoWeekday(record.date),
     wh: dayEnergy(record).wh!,
   }))
+  let splitEstimated = completeness.splitEstimated
   const costs = new Map<Tariff | null, PricedSample[]>()
   const costsWith = (tariff: Tariff | null): PricedSample[] => {
     let samples = costs.get(tariff)
     if (!samples) {
       samples = recent.flatMap((record) => {
-        const { wh, energyEur } = costRecord(record, tariff, history.pricing.colors)
+        const cost = costRecord(record, tariff, history.pricing.colors)
+        const { wh, energyEur } = cost
+        if (energyEur !== null && cost.splitEstimated) splitEstimated = true
         return energyEur === null ? [] : [{ weekday: isoWeekday(record.date), wh: wh!, eur: energyEur }]
       })
       costs.set(tariff, samples)
@@ -147,6 +156,7 @@ export function forecastMonth(today: string, history: History): Forecast {
     totalEur: energyEur === null || subscriptionEur === null ? null : energyEur + subscriptionEur,
     projectedDays,
     basedOnDays: recent.length,
+    splitEstimated,
   }
   return result
 }

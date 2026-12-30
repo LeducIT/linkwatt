@@ -32,11 +32,22 @@ export type DayRecord = Omit<DayCurve, 'curveWh'> & {
  */
 export type DayStatus = 'measured' | 'estimated' | 'partial' | 'missing'
 
+/**
+ * How much of a day its load curve covers, whatever is known of its total. `stale`: intervals
+ * arrived since the rollup, so nothing can be said until it runs.
+ */
+export type DayDetail = 'whole' | 'partial' | 'none' | 'stale'
+
 export type BucketTotals = Partial<Record<Bucket, { wh: number; eur: number }>>
 
 export type DayCost = {
   date: string
   status: DayStatus
+  detail: DayDetail
+  /** Some of the energy was shared between price bands without a curve to measure it. */
+  splitEstimated: boolean
+  /** Why some energy has no price although a tariff applies. Without a tariff, see `subscriptionEur`. */
+  unpriced: 'color' | 'price' | null
   /** Null when unknown, never 0. */
   wh: number | null
   buckets: BucketTotals
@@ -47,6 +58,7 @@ export type DayCost = {
    * without energy also needs its prices: an unknown cost is never 0.
    */
   energyEur: number | null
+  /** Null when no tariff applies on that date. */
   subscriptionEur: number | null
 }
 
@@ -70,6 +82,13 @@ export function dayEnergy(record: DayRecord | undefined): { wh: number | null; w
     wh: record.curveWh,
     whole: !record.stale && record.curveWh !== null && record.coveredMinutes >= record.expectedMinutes,
   }
+}
+
+export function dayDetail(record: DayRecord | undefined): DayDetail {
+  if (!record) return 'none'
+  if (record.stale) return 'stale'
+  if (record.curveWh === null || record.coveredMinutes === 0) return 'none'
+  return record.coveredMinutes >= record.expectedMinutes ? 'whole' : 'partial'
 }
 
 type Part = { bucket: Bucket | null; minutes: number; knownWh: number }
@@ -140,7 +159,7 @@ export function costRecord(
 ): DayCost {
   const { date } = record
   const { wh, whole } = dayEnergy(record)
-  if (wh === null) return missingDay(date, subscriptionEur)
+  if (wh === null) return missingDay(date, subscriptionEur, dayDetail(record))
 
   const offPeak = offPeakOf(tariff)
   const split =
@@ -152,6 +171,7 @@ export function costRecord(
   const buckets: BucketTotals = {}
   let unpricedWh = 0
   let unpricedIdle = false
+  let unpriced: DayCost['unpriced'] = null
   let energyEur = 0
   for (let i = 0; i < parts.length; i++) {
     const { bucket, knownWh, minutes } = parts[i]
@@ -162,6 +182,7 @@ export function costRecord(
       unpricedWh += amount
       // With no energy at all, there is no `unpricedWh` to tell that a price is missing.
       if (wh === 0 && minutes > 0) unpricedIdle = true
+      if (tariff && (amount > 0 || unpricedIdle)) unpriced = bucket === null ? 'color' : 'price'
       continue
     }
     const eur = (amount / 1000) * price
@@ -178,6 +199,10 @@ export function costRecord(
   return {
     date,
     status: !whole ? 'partial' : splitKnown ? 'measured' : 'estimated',
+    detail: dayDetail(record),
+    // The energy of a partial day is what its curve measured, so its split is too.
+    splitEstimated: !splitKnown && (whole || !split),
+    unpriced,
     wh,
     buckets,
     unpricedWh,
@@ -186,10 +211,13 @@ export function costRecord(
   }
 }
 
-function missingDay(date: string, subscriptionEur: number | null): DayCost {
+function missingDay(date: string, subscriptionEur: number | null, detail: DayDetail): DayCost {
   return {
     date,
     status: 'missing',
+    detail,
+    splitEstimated: false,
+    unpriced: null,
     wh: null,
     buckets: {},
     unpricedWh: 0,
@@ -204,7 +232,7 @@ export function costDay(date: string, record: DayRecord | undefined, pricing: Pr
   const subscriptionEur = dailySubscription(tariff, date)
   return record
     ? costRecord(record, tariff, pricing.colors, subscriptionEur)
-    : missingDay(date, subscriptionEur)
+    : missingDay(date, subscriptionEur, 'none')
 }
 
 export type IntervalCost = Interval & {

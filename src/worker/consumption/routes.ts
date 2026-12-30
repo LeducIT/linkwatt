@@ -7,6 +7,7 @@ import { forecastMonth, forecastRange } from '../../domain/forecast'
 import { periodKinds, summarize, summaryRange } from '../../domain/periods'
 import { heatingDegreeDays } from '../../domain/weather'
 import type { AppEnv } from '../auth/middleware'
+import { loadAvailability } from './availability'
 import { loadHistory, loadIntervals, loadWeather } from './store'
 
 const MAX_RECENT_DAYS = 92
@@ -75,6 +76,13 @@ export function registerConsumptionRoutes(app: Hono<AppEnv>): void {
     if (data.period !== 'day') return rounded(c, summary)
     const intervals = (await loadIntervals(c.env.DB, [anchor])).get(anchor)!
     return rounded(c, { ...summary, intervals: costIntervals(intervals, history.pricing) })
+  })
+
+  // What is stored around the same period, and why the rest is not. Never a setting or an error text.
+  app.get('/api/availability', async (c) => {
+    const { data, error } = parseQuery(c, summaryQuery)
+    if (!data) return c.json({ error }, 400)
+    return c.json(await loadAvailability(c.env, data.period, data.date ?? parisToday()))
   })
 
   // One bounded feed for CSV, the hourly heatmap and the temperature scatter.
