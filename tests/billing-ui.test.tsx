@@ -189,6 +189,50 @@ describe('dashboard section', () => {
     )
   })
 
+  it('uses the displayed cent rounding when comparing balance and warning threshold', async () => {
+    // 0.5 × 69.99 € = 34.995 €, which displays as 35.00 € while Math.round(34.995 * 100) / 100 is 34.99.
+    const halfPlan = {
+      ...plan,
+      warningMultiple: 0.5,
+      instalments: generateInstalments('2025-09-05', 11, 69.99),
+    }
+    const baseForecast = forecastBilling(halfPlan, TODAY, steady())
+    const equalForecast = {
+      ...baseForecast,
+      balance: { low: 25, value: 35, high: 45 },
+      warning: { multiple: 0.5, limitEur: 69.99 * 0.5, exceeded: true },
+    }
+    reply = () => ({ body: { plan: halfPlan, forecast: equalForecast } })
+    await render(<Billing />)
+    expect(text('.notice')).toContain(
+      'Le montant à payer estimé dépasse 0,5 fois la mensualité (35,00 €)',
+    )
+    expect(text('.notice')).not.toContain('(35 €)')
+    act(() => root!.unmount())
+    await render(<Billing />, true)
+    expect(text('.notice')).toContain(
+      'The estimated amount to pay exceeds 0.5 times the monthly instalment (35.00 €)',
+    )
+    expect(text('.notice')).not.toContain('(35 €)')
+    act(() => root!.unmount())
+
+    const aboveForecast = {
+      ...baseForecast,
+      balance: { low: 25, value: 35.5, high: 45 },
+      warning: { multiple: 0.5, limitEur: 69.99 * 0.5, exceeded: true },
+    }
+    reply = () => ({ body: { plan: halfPlan, forecast: aboveForecast } })
+    await render(<Billing />)
+    expect(text('.notice')).toContain(
+      'Le montant à payer estimé (36 €) dépasse 0,5 fois la mensualité (35,00 €)',
+    )
+    act(() => root!.unmount())
+    await render(<Billing />, true)
+    expect(text('.notice')).toContain(
+      'The estimated amount to pay (36 €) exceeds 0.5 times the monthly instalment (35.00 €)',
+    )
+  })
+
   it('says that a short history makes a rough estimate', async () => {
     await show({}, steady('2025-10-01'))
     expect(text('.notice')).toMatch(/Historique limité.*28 jours de consommation récente.*saisons/)

@@ -5,7 +5,7 @@ import type { Bucket } from '../../domain/tariff'
 import { ceiling, Plot, type Point } from './Charts'
 import { Icon, State, useLocale } from './common'
 import { api, useData } from './data'
-import { numericDate } from './format'
+import { numericDate, roundEur } from './format'
 import { Metric } from './Overview'
 
 type Answer = { plan: BillingPlan; forecast: BillingForecast } | { plan: null; forecast: null }
@@ -686,9 +686,7 @@ function Messages({ plan, forecast: f }: Props) {
           : `${multiple} fois la mensualité`
   // In whole euros the balance can look no higher than the limit shown in cents: leave it out then.
   const excess =
-    balance && Math.round(balance.value) > Math.round(warning.limitEur * 100) / 100
-      ? ` (${about(balance.value)})`
-      : ''
+    balance && Math.round(balance.value) > roundEur(warning.limitEur) ? ` (${about(balance.value)})` : ''
   const link = (
     <a className="link" href="/app/settings">
       {en ? 'Open settings' : 'Ouvrir les réglages'}

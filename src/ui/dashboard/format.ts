@@ -8,6 +8,17 @@ const timeZone = 'Europe/Paris'
 // Noon UTC is the same calendar day in Paris all year, clock changes included.
 const noon = (day: string) => new Date(day + 'T12:00Z')
 
+const plainCents = new Intl.NumberFormat('en-US', {
+  useGrouping: false,
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
+
+/** Rounds an amount to cents the same way `eur` displays it. */
+export function roundEur(value: number): number {
+  return Number.isFinite(value) ? Number(plainCents.format(value)) : value
+}
+
 const numeric = new Intl.DateTimeFormat('fr-FR', {
   timeZone,
   day: '2-digit',
@@ -92,7 +103,7 @@ export function format(en: boolean) {
       (minutes % 60 ? `\u00a0${String(minutes % 60).padStart(2, '0')}` : ''),
     /** An instant, such as `30 déc. 2026, 06:00`, in Paris time. */
     dateTime: (at: string | number | Date) => instant.format(new Date(at)),
-    eur: (n?: number | null) => (n == null ? missing : number(n, 2, 2) + ' €'),
+    eur: (n?: number | null) => (n == null ? missing : number(roundEur(n), 2, 2) + ' €'),
     kwh: (wh?: number | null) => (wh == null ? missing : number(wh / 1000, 2) + ' kWh'),
   }
 }
