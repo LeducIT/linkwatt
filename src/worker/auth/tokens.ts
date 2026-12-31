@@ -1,4 +1,4 @@
-export const TOKEN_SCOPES = ['read', 'push'] as const
+export const TOKEN_SCOPES = ['read', 'push', 'billing'] as const
 export type TokenScope = (typeof TOKEN_SCOPES)[number]
 
 export const TOKEN_PREFIX_TAG = 'lw_'
@@ -25,6 +25,9 @@ type ApiTokenRow = {
   last_used_at: string | null
   revoked_at: string | null
 }
+
+/** `billing` tokens are stored as `push` with a flag. See migration 0007. */
+const SCOPE = "CASE WHEN billing = 1 THEN 'billing' ELSE scope END AS scope"
 
 type ApiTokenRowWithHash = ApiTokenRow & {
   token_hash: string
@@ -94,7 +97,7 @@ export function generateApiToken(): string {
 export async function listApiTokens(db: D1Database): Promise<ApiTokenRecord[]> {
   const result = await db
     .prepare(
-      `SELECT id, name, token_prefix, scope, created_at, last_used_at, revoked_at
+      `SELECT id, name, token_prefix, ${SCOPE}, created_at, last_used_at, revoked_at
        FROM api_token
        ORDER BY created_at DESC, id ASC`,
     )
@@ -115,10 +118,18 @@ export async function createApiToken(
 
   await db
     .prepare(
-      `INSERT INTO api_token (id, name, token_prefix, token_hash, scope, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+      `INSERT INTO api_token (id, name, token_prefix, token_hash, scope, billing, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
     )
-    .bind(id, input.name, tokenPrefix, tokenHash, input.scope, createdAt)
+    .bind(
+      id,
+      input.name,
+      tokenPrefix,
+      tokenHash,
+      input.scope === 'billing' ? 'push' : input.scope,
+      Number(input.scope === 'billing'),
+      createdAt,
+    )
     .run()
 
   return {
@@ -164,7 +175,7 @@ export async function verifyBearerToken(
   const presentedDigest = await sha256Bytes(rawToken)
   const candidates = await db
     .prepare(
-      `SELECT id, name, token_prefix, token_hash, scope, created_at, last_used_at, revoked_at
+      `SELECT id, name, token_prefix, token_hash, ${SCOPE}, created_at, last_used_at, revoked_at
        FROM api_token
        WHERE token_prefix = ?1 AND revoked_at IS NULL`,
     )

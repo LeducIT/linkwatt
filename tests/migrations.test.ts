@@ -122,6 +122,28 @@ describe('schema', () => {
     ])
   })
 
+  it('holds one billing plan, whose instalments go with it', async () => {
+    const insert = `INSERT INTO billing_plan (id, period_start, true_up_date, estimated_kwh)
+      VALUES (1, '2026-01-01', '2027-01-01', 3000)`
+    await run(insert)
+    await run("INSERT INTO billing_instalment VALUES (1, '2026-01-05', 50, NULL)")
+    expect(await rows('SELECT supplier, warning_multiple, usage_since FROM billing_plan')).toEqual([
+      { supplier: null, warning_multiple: 2, usage_since: null },
+    ])
+    await expect(run(insert.replace('(1,', '(2,'))).rejects.toThrow(/constraint/i)
+    await expect(
+      run("INSERT INTO billing_instalment VALUES (1, '2026-02-05', 0, NULL)"),
+    ).rejects.toThrow(/constraint/i)
+    await run('DELETE FROM billing_plan')
+    expect(await rows('SELECT * FROM billing_instalment')).toEqual([])
+  })
+
+  it('leaves existing tokens without the billing scope', async () => {
+    await run(`INSERT INTO api_token (id, name, token_prefix, token_hash, scope, created_at)
+      VALUES ('t', 'Old', 'lw_123456789', '${'a'.repeat(64)}', 'push', '2026-05-01T00:00:00Z')`)
+    expect(await rows('SELECT scope, billing FROM api_token')).toEqual([{ scope: 'push', billing: 0 }])
+  })
+
   it.each([
     ['an unaligned interval', 'INSERT INTO interval VALUES (1800, 60, 1)'],
     ['a negative reading', 'INSERT INTO interval VALUES (3600, 60, -1)'],

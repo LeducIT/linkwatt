@@ -17,14 +17,17 @@ const ACCESS_ONLY_PREFIXES = [
   '/api/sync',
   '/api/setup',
   '/api/login',
+  '/api/billing',
 ] as const
 
 /**
  * Fail-closed route authorization policy:
  * - Public: `/`, `/demo/*`, `/api/health`, `/api/demo/*` (GET/HEAD only)
- * - Access-only: tokens, settings, sync, setup, login, and write routes
+ * - Access-only: tokens, settings, sync, setup, login, billing, and write routes. Billing data is
+ *   financial: a `read` token does not see it
  * - Access or `push` Bearer token: `POST /api/ingest`, `POST /api/ingest/*` and exactly
  *   `GET /api/ingest/coverage`, which holds no measure
+ * - Access or `billing` Bearer token: exactly `PUT /api/ingest/billing`, which reads nothing back
  * - Access or `read` Bearer token: `/mcp`, `/mcp/*`, `/api/mcp`, `/api/mcp/*`, and read-only `/api/*`
  * - Default: Access-only
  */
@@ -51,6 +54,9 @@ export function routePolicy(method: string, path: string): AuthPolicy {
   }
 
   if (matchesPrefix(normalized, '/api/ingest')) {
+    if (upperMethod === 'PUT' && path === '/api/ingest/billing') {
+      return { kind: 'access-or-token', scope: 'billing' }
+    }
     const forCollector =
       upperMethod === 'POST' || (upperMethod === 'GET' && path === '/api/ingest/coverage')
     return forCollector ? { kind: 'access-or-token', scope: 'push' } : { kind: 'access' }

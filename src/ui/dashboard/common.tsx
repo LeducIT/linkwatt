@@ -105,6 +105,7 @@ export function CalendarButton({
   value,
   min,
   max,
+  form,
   onPick,
   label,
   disabled,
@@ -113,6 +114,7 @@ export function CalendarButton({
   value: string
   min?: string
   max?: string
+  form?: string
   onPick: (day: string) => void
   label?: string
   disabled?: boolean
@@ -140,6 +142,7 @@ export function CalendarButton({
       <input
         ref={picker}
         type="date"
+        form={form}
         tabIndex={-1}
         aria-hidden="true"
         min={min}
@@ -162,18 +165,22 @@ export function DateInput({
   defaultValue = '',
   onChange,
   name,
+  form,
   min = '2000-01-01',
   max,
   readOnly,
+  optional,
 }: {
   label: string
   defaultValue?: string
   /** An ISO day, or an empty string while the text is not a date. */
   onChange?: (day: string) => void
   name?: string
+  form?: string
   min?: string
   max?: string
   readOnly?: boolean
+  optional?: boolean
 }) {
   const { en } = useLocale()
   const id = useId()
@@ -204,20 +211,22 @@ export function DateInput({
           id={id}
           ref={input}
           type="text"
+          form={form}
           inputMode="numeric"
           autoComplete="off"
           placeholder={en ? 'DD/MM/YYYY' : 'JJ/MM/AAAA'}
-          required
+          required={!optional}
           readOnly={readOnly}
           value={text}
           onChange={(e) => update(e.target.value)}
           onBlur={() => day && setText(numericDate(day))}
         />
-        {name && <input type="hidden" name={name} value={day ?? ''} />}
+        {name && <input type="hidden" name={name} form={form} value={day ?? ''} />}
         {!readOnly && (
           <CalendarButton
             min={min}
             max={max}
+            form={form}
             value={day && !error ? day : ''}
             label={`${en ? 'Open calendar' : 'Ouvrir le calendrier'} (${label})`}
             onPick={(picked) => update(numericDate(picked))}

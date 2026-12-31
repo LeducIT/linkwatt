@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { clock, format, hourTick, numericDate, parseClock, parseDate } from '../src/ui/dashboard/format'
+import {
+  clock,
+  format,
+  hourTick,
+  numericDate,
+  parseClock,
+  parseDate,
+  roundEur,
+} from '../src/ui/dashboard/format'
 
 const fr = format(false)
 
@@ -81,5 +89,16 @@ describe('times of day', () => {
 
   it.each(['', '24:00', '22:60', '10:00 PM', '22', '7'])('refuses the time %j', (text) => {
     expect(parseClock(text)).toBeNull()
+  })
+})
+
+describe('amounts', () => {
+  it('rounds euro amounts to cents the same way eur displays them', () => {
+    expect(roundEur(34.995)).toBe(35)
+    expect(roundEur(69.99 * 0.5)).toBe(35)
+    expect(roundEur(34.994)).toBe(34.99)
+    expect(roundEur(60.24)).toBe(60.24)
+    expect(format(false).eur(34.995)).toBe('35,00 €')
+    expect(format(true).eur(34.995)).toBe('35.00 €')
   })
 })

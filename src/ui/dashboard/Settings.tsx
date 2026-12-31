@@ -8,6 +8,7 @@ import {
   type Tariff,
   type TariffKind,
 } from '../../domain/tariff'
+import { BillingSettings } from './BillingSettings'
 import { DateInput, Icon, State, useLocale } from './common'
 import { api, useData } from './data'
 import { clock, clockPattern, numericDate, parseClock } from './format'
@@ -359,6 +360,7 @@ export function Settings() {
           ))}
         </section>
       </div>
+      <BillingSettings />
     </div>
   )
 }
