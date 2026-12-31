@@ -172,6 +172,23 @@ describe('dashboard section', () => {
     expect(text('.notice')).toContain('999 €) exceeds the warning threshold (998.00 €)')
   })
 
+  it('leaves out a balance that whole euros would show below the threshold', async () => {
+    // 1.004 × 60 € = 60.24 € threshold: a 60.36 € balance would read "60 € exceeds 60.24 €".
+    const forecast = {
+      ...forecastBilling(plan, TODAY, steady()),
+      balance: { low: 50, value: 60.36, high: 70 },
+      warning: { multiple: 1.004, limitEur: 60.24, exceeded: true },
+    }
+    reply = () => ({ body: { plan: { ...plan, warningMultiple: 1.004 }, forecast } })
+    await render(<Billing />)
+    expect(text('.notice')).toContain('Le montant à payer estimé dépasse le seuil d’alerte (60,24 €)')
+    act(() => root!.unmount())
+    await render(<Billing />, true)
+    expect(text('.notice')).toContain(
+      'The estimated amount to pay exceeds the warning threshold (60.24 €)',
+    )
+  })
+
   it('says that a short history makes a rough estimate', async () => {
     await show({}, steady('2025-10-01'))
     expect(text('.notice')).toMatch(/Historique limité.*28 jours de consommation récente.*saisons/)

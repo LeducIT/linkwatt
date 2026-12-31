@@ -684,6 +684,11 @@ function Messages({ plan, forecast: f }: Props) {
         : en
           ? `${multiple} times the monthly instalment`
           : `${multiple} fois la mensualité`
+  // In whole euros the balance can look no higher than the limit shown in cents: leave it out then.
+  const excess =
+    balance && Math.round(balance.value) > Math.round(warning.limitEur * 100) / 100
+      ? ` (${about(balance.value)})`
+      : ''
   const link = (
     <a className="link" href="/app/settings">
       {en ? 'Open settings' : 'Ouvrir les réglages'}
@@ -699,8 +704,8 @@ function Messages({ plan, forecast: f }: Props) {
           </h3>
           <p>
             {en
-              ? `The estimated amount to pay (${about(balance.value)}) exceeds ${threshold} (${eur(warning.limitEur)}). Some suppliers adjust instalments during the year above such a level. This is only a possibility, based on an estimate.`
-              : `Le montant à payer estimé (${about(balance.value)}) dépasse ${threshold} (${eur(warning.limitEur)}). Certains fournisseurs ajustent les mensualités en cours d’année au-delà d’un tel niveau. Ce n’est qu’une possibilité, fondée sur une estimation.`}
+              ? `The estimated amount to pay${excess} exceeds ${threshold} (${eur(warning.limitEur)}). Some suppliers adjust instalments during the year above such a level. This is only a possibility, based on an estimate.`
+              : `Le montant à payer estimé${excess} dépasse ${threshold} (${eur(warning.limitEur)}). Certains fournisseurs ajustent les mensualités en cours d’année au-delà d’un tel niveau. Ce n’est qu’une possibilité, fondée sur une estimation.`}
           </p>
         </section>
       )}
