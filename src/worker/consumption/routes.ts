@@ -57,7 +57,7 @@ function parseQuery<T extends z.ZodType>(c: Context<AppEnv>, schema: T) {
 }
 
 /** Drops the floating-point noise of sums. Amounts keep a hundredth of a cent. */
-function rounded(c: Context<AppEnv>, value: object): Response {
+export function rounded(c: Context<AppEnv>, value: object): Response {
   const body = JSON.stringify(value, (_, item) =>
     typeof item === 'number' ? Math.round(item * 10_000) / 10_000 : item,
   )

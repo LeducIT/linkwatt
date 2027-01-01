@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { authMiddleware, type AppEnv, type Bindings, type Variables } from './auth/middleware'
 import { registerTokenRoutes } from './auth/routes'
+import { registerBillingRoutes } from './billing'
 import { registerConsumptionRoutes } from './consumption/routes'
 import { registerIngestRoutes } from './ingest/routes'
 import { registerMcpRoutes } from './mcp/routes'
@@ -34,6 +35,7 @@ registerIngestRoutes(app)
 registerSyncRoutes(app)
 registerMcpRoutes(app)
 registerSettingsRoutes(app)
+registerBillingRoutes(app)
 
 app.on('GET', ['/app', '/app/', '/app/settings', '/app/settings/', '/app.html'], async (c) => {
   const page = await c.env.ASSETS.fetch(new URL('/app', c.req.url))

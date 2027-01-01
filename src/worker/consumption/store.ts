@@ -66,8 +66,15 @@ function toRecord(row: DayRow): DayRecord {
   }
 }
 
-/** Reads what the aggregates of a range need: one row per day and per table, no interval. */
-export async function loadHistory(db: D1Database, range: DateRange): Promise<History> {
+/**
+ * Reads what the aggregates of a range need: one row per day and per table, no interval. Highest
+ * powers can be left out when only energy and cost matter.
+ */
+export async function loadHistory(
+  db: D1Database,
+  range: DateRange,
+  { withPower = true } = {},
+): Promise<History> {
   const tariffs = await loadTariffs(db)
   const select = (sql: string, start = range.start) => db.prepare(sql).bind(start, range.endExclusive)
   const statements = [
@@ -76,8 +83,10 @@ export async function loadHistory(db: D1Database, range: DateRange): Promise<His
          expected_minutes, off_peak, curve_rev <> rollup_rev AS stale
        FROM day WHERE date >= ?1 AND date < ?2 ORDER BY date`,
     ),
+    // LIMIT 0 keeps the place of the result without reading a row.
     select(
-      'SELECT date, va, measured_at AS at FROM max_power WHERE date >= ?1 AND date < ?2 ORDER BY date',
+      `SELECT date, va, measured_at AS at FROM max_power WHERE date >= ?1 AND date < ?2
+       ORDER BY date ${withPower ? '' : 'LIMIT 0'}`,
     ),
   ]
   if (tariffs.some((tariff) => tariff.kind === 'tempo')) {

@@ -141,15 +141,15 @@ export function Split({ summary: s }: { summary: Summary }) {
   )
 }
 
-function ceiling(max: number) {
+export function ceiling(max: number) {
   if (max <= 0) return 1
   const factor = 10 ** Math.floor(Math.log10(max / 4))
   return Math.ceil(max / (4 * factor)) * 4 * factor
 }
 
 /** `missing`: nothing to point at, but the gap is still announced. */
-type Point = { x: number; y: number; label: string; missing?: boolean }
-function Plot({
+export type Point = { x: number; y: number; label: string; missing?: boolean }
+export function Plot({
   points,
   unit,
   max,
